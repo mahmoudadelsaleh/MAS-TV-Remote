@@ -1,6 +1,8 @@
 package com.mas.tvremote
 
 import android.Manifest
+import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -9,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hid: HidController
     private lateinit var mediaServer: LocalMediaServer
     private lateinit var discovery: TvDiscoveryManager
+    private lateinit var lanRemote: TvLanRemoteClient
 
     private lateinit var statusText: TextView
     private lateinit var ipInput: EditText
@@ -32,6 +36,8 @@ class MainActivity : AppCompatActivity() {
 
     private val bgDark = Color.parseColor("#0B0C0F")
     private val panelDark = Color.parseColor("#14161C")
+
+    private val prefs by lazy { getSharedPreferences("mas_tv_remote_prefs", Context.MODE_PRIVATE) }
 
     private val pickMediaLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -51,6 +57,10 @@ class MainActivity : AppCompatActivity() {
         }
         mediaServer = LocalMediaServer(this)
         mediaServer.start()
+
+        lanRemote = TvLanRemoteClient { msg ->
+            runOnUiThread { statusText.text = msg }
+        }
 
         discovery = TvDiscoveryManager(
             context = this,
@@ -152,7 +162,6 @@ class MainActivity : AppCompatActivity() {
         root.addView(title)
         root.addView(statusText)
 
-        // Discovery & IP Bar
         val scanBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 14, 14, 14)
@@ -168,7 +177,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         ipInput = EditText(this).apply {
-            hint = "IP الشاشة (مثال 192.168.43.12)"
+            hint = "IP الشاشة (مثال 192.168.1.222)"
+            setText(prefs.getString("last_tv_ip", "") ?: "")
             setHintTextColor(UiEffects.silverMuted)
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -180,10 +190,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val scanBtn = tactileButton("🔍 بحث", accentGold = true) {
-            discovery.startScan(ipInput.text.toString().trim())
+            val ip = ipInput.text.toString().trim()
+            prefs.edit().putString("last_tv_ip", ip).apply()
+            discovery.startScan(ip)
         }
-        ipRow.addView(ipInput, LinearLayout.LayoutParams(0, 105, 1f).apply { setMargins(0, 0, 10, 0) })
-        ipRow.addView(scanBtn, LinearLayout.LayoutParams(170, 105))
+        val pairBtn = tactileButton("🔗 اقتران") {
+            val ip = ipInput.text.toString().trim()
+            prefs.edit().putString("last_tv_ip", ip).apply()
+            lanRemote.probeAndPair(ip) { resolvedIp ->
+                runOnUiThread { showPinDialog(resolvedIp) }
+            }
+        }
+        ipRow.addView(ipInput, LinearLayout.LayoutParams(0, 105, 1f).apply { setMargins(0, 0, 8, 0) })
+        ipRow.addView(scanBtn, LinearLayout.LayoutParams(145, 105).apply { setMargins(0, 0, 8, 0) })
+        ipRow.addView(pairBtn, LinearLayout.LayoutParams(155, 105))
         scanBox.addView(ipRow)
 
         val devicesScroll = HorizontalScrollView(this).apply {
@@ -198,7 +218,6 @@ class MainActivity : AppCompatActivity() {
             setMargins(0, 0, 0, 14)
         })
 
-        // Tabs
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 3f
@@ -218,6 +237,44 @@ class MainActivity : AppCompatActivity() {
         return root
     }
 
+    private fun showPinDialog(ip: String) {
+        val savedPin = prefs.getString("pin_$ip", "") ?: ""
+        val input = EditText(this).apply {
+            hint = "أدخل رمز PIN الظاهر على الشاشة"
+            setText(savedPin)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_NORMAL
+            setPadding(24, 18, 24, 18)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("اقتران Google TV ($ip)")
+            .setView(input)
+            .setPositiveButton("حفظ") { _, _ ->
+                val pin = input.text.toString().trim()
+                prefs.edit().putString("pin_$ip", pin).apply()
+                statusText.text = if (pin.isNotEmpty()) {
+                    "تم حفظ رمز PIN لـ $ip — استخدم البلوتوث HID أو أزرار التحكم"
+                } else {
+                    "لم يتم إدخال رمز PIN"
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun sendRemoteKey(hidKeyCode: Int, androidKeyCode: Int) {
+        val ip = ipInput.text.toString().trim()
+        lanRemote.sendKeyCode(ip, androidKeyCode) {
+            runOnUiThread { hid.sendKey(hidKeyCode) }
+        }
+    }
+
+    private fun sendRemoteConsumer(usageCode: Int, androidKeyCode: Int) {
+        val ip = ipInput.text.toString().trim()
+        lanRemote.sendKeyCode(ip, androidKeyCode) {
+            runOnUiThread { hid.sendConsumer(usageCode) }
+        }
+    }
+
     private fun renderDevices(list: List<DiscoveredDevice>) {
         devicesContainer.removeAllViews()
         if (list.isEmpty()) {
@@ -233,7 +290,9 @@ class MainActivity : AppCompatActivity() {
         for (dev in list) {
             val chip = tactileButton("${if (dev.transport == "BT") "📶" else "📡"} ${dev.name}\n${dev.address}") {
                 if (dev.transport == "WIFI") {
-                    ipInput.setText(dev.address.substringBefore(":"))
+                    val cleanIp = dev.address.substringBefore(":")
+                    ipInput.setText(cleanIp)
+                    prefs.edit().putString("last_tv_ip", cleanIp).apply()
                 }
                 statusText.text = "تم تحديد: ${dev.name} (${dev.address})"
                 Toast.makeText(this, "تم اختيار ${dev.name}", Toast.LENGTH_SHORT).show()
@@ -257,33 +316,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         val topRow = LinearLayout(this).apply { weightSum = 2f }
-        topRow.addView(tactileButton("⏻ تشغيل/إيقاف", danger = true) { hid.sendConsumer(0x0030) },
-            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) })
-        topRow.addView(tactileButton("🔇 كتم") { hid.sendConsumer(0x00E2) },
-            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) })
+        topRow.addView(
+            tactileButton("⏻ تشغيل/إيقاف", danger = true) { sendRemoteConsumer(0x0030, 26) },
+            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) }
+        )
+        topRow.addView(
+            tactileButton("🔇 كتم") { sendRemoteConsumer(0x00E2, 164) },
+            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) }
+        )
         layout.addView(topRow)
 
-        layout.addView(tactileButton("▲") { hid.sendKey(0x52) },
-            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 12, 0, 8) })
+        layout.addView(
+            tactileButton("▲") { sendRemoteKey(0x52, 19) },
+            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 12, 0, 8) }
+        )
 
         val midRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        midRow.addView(tactileButton("◀") { hid.sendKey(0x50) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
-        midRow.addView(tactileButton("OK", accentGold = true) { hid.sendKey(0x28) }, LinearLayout.LayoutParams(188, 136).apply { setMargins(8, 0, 8, 0) })
-        midRow.addView(tactileButton("▶") { hid.sendKey(0x4F) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("◀") { sendRemoteKey(0x50, 21) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("OK", accentGold = true) { sendRemoteKey(0x28, 23) }, LinearLayout.LayoutParams(188, 136).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("▶") { sendRemoteKey(0x4F, 22) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
         layout.addView(midRow)
 
-        layout.addView(tactileButton("▼") { hid.sendKey(0x51) },
-            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 8, 0, 18) })
+        layout.addView(
+            tactileButton("▼") { sendRemoteKey(0x51, 20) },
+            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 8, 0, 18) }
+        )
 
         val navRow = LinearLayout(this).apply { weightSum = 3f }
-        navRow.addView(tactileButton("↩ رجوع") { hid.sendConsumer(0x0224) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
-        navRow.addView(tactileButton("⌂ الرئيسية") { hid.sendConsumer(0x0223) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
-        navRow.addView(tactileButton("⏯ تشغيل") { hid.sendConsumer(0x00CD) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("↩ رجوع") { sendRemoteConsumer(0x0224, 4) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("⌂ الرئيسية") { sendRemoteConsumer(0x0223, 3) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("⏯ تشغيل") { sendRemoteConsumer(0x00CD, 85) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
         layout.addView(navRow)
 
         val volRow = LinearLayout(this).apply { weightSum = 2f }
-        volRow.addView(tactileButton("🔊 صوت +") { hid.sendConsumer(0x00E9) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
-        volRow.addView(tactileButton("🔉 صوت -") { hid.sendConsumer(0x00EA) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
+        volRow.addView(tactileButton("🔊 صوت +") { sendRemoteConsumer(0x00E9, 24) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
+        volRow.addView(tactileButton("🔉 صوت -") { sendRemoteConsumer(0x00EA, 25) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
         layout.addView(volRow)
 
         scroll.addView(layout)
@@ -327,7 +394,7 @@ class MainActivity : AppCompatActivity() {
 
         for (name in listOf("YouTube", "Netflix", "Google Play Store", "Live TV")) {
             layout.addView(tactileButton("فتح $name") {
-                hid.sendConsumer(0x0223)
+                sendRemoteConsumer(0x0223, 3)
                 Toast.makeText(this, "تم إرسال أمر $name", Toast.LENGTH_SHORT).show()
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 118).apply { setMargins(0, 6, 0, 6) })
         }
