@@ -9,10 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.VibrationEffect
-import android.os.Vibrator
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
@@ -25,22 +22,24 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var hid: HidController
     private lateinit var mediaServer: LocalMediaServer
+    private lateinit var discovery: TvDiscoveryManager
+
     private lateinit var statusText: TextView
+    private lateinit var ipInput: EditText
+    private lateinit var devicesContainer: LinearLayout
     private lateinit var contentFrame: FrameLayout
     private lateinit var castUrlText: TextView
 
-    private val goldColor = Color.parseColor("#D4AF37")
-    private val silverColor = Color.parseColor("#C0C0C0")
-    private val bgDark = Color.parseColor("#0D0D0F")
-    private val cardDark = Color.parseColor("#1A1A1F")
+    private val bgDark = Color.parseColor("#0B0C0F")
+    private val panelDark = Color.parseColor("#14161C")
 
     private val pickMediaLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             val mime = contentResolver.getType(uri) ?: "video/mp4"
             mediaServer.setMedia(uri, mime)
             val url = mediaServer.getMediaUrl()
-            castUrlText.text = "رابط البث النشط على الشاشة:\n$url"
-            Toast.makeText(this, "تم تجهيز الملف للبث!", Toast.LENGTH_SHORT).show()
+            castUrlText.text = "رابط البث المباشر (واي فاي / Hotspot):\n$url"
+            Toast.makeText(this, "تم تجهيز الملف للبث", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -53,6 +52,12 @@ class MainActivity : AppCompatActivity() {
         mediaServer = LocalMediaServer(this)
         mediaServer.start()
 
+        discovery = TvDiscoveryManager(
+            context = this,
+            onDevicesUpdated = { list -> runOnUiThread { renderDevices(list) } },
+            onLog = { msg -> runOnUiThread { statusText.text = msg } }
+        )
+
         setContentView(buildRootUi())
         checkPermissionsAndStart()
     }
@@ -63,6 +68,8 @@ class MainActivity : AppCompatActivity() {
             perms.add(Manifest.permission.BLUETOOTH_CONNECT)
             perms.add(Manifest.permission.BLUETOOTH_ADVERTISE)
             perms.add(Manifest.permission.BLUETOOTH_SCAN)
+        } else {
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         val missing = perms.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -71,34 +78,52 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, missing.toTypedArray(), 101)
         } else {
             hid.start()
+            discovery.startScan()
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 101) hid.start()
+        if (requestCode == 101) {
+            hid.start()
+            discovery.startScan()
+        }
     }
 
-    private fun vibrate() {
-        val v = getSystemService(VIBRATOR_SERVICE) as? Vibrator
-        v?.vibrate(VibrationEffect.createOneShot(25, VibrationEffect.DEFAULT_AMPLITUDE))
-    }
-
-    private fun styledButton(text: String, bgHex: Int = cardDark, textColor: Int = silverColor, onClick: () -> Unit): Button {
+    private fun tactileButton(
+        text: String,
+        accentGold: Boolean = false,
+        danger: Boolean = false,
+        holdMask: Int? = null,
+        onClick: (() -> Unit)? = null
+    ): Button {
         return Button(this).apply {
             this.text = text
-            setTextColor(textColor)
             isAllCaps = false
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            background = GradientDrawable().apply {
-                setColor(bgHex)
-                cornerRadius = 24f
-                setStroke(2, goldColor)
-            }
-            setOnClickListener {
-                vibrate()
-                onClick()
+            setTextColor(
+                when {
+                    danger -> Color.WHITE
+                    accentGold -> Color.parseColor("#161206")
+                    else -> UiEffects.silverBright
+                }
+            )
+            background = UiEffects.create3dButtonBackground(
+                accentGold = accentGold,
+                danger = danger,
+                radiusPx = 28f
+            )
+            if (holdMask != null) {
+                UiEffects.attachPressFeel(
+                    view = this,
+                    isHoldButton = true,
+                    onPress = { hid.sendGamepad(holdMask) },
+                    onRelease = { hid.sendGamepad(0) }
+                )
+            } else {
+                UiEffects.attachPressFeel(view = this)
+                setOnClickListener { onClick?.invoke() }
             }
         }
     }
@@ -107,54 +132,119 @@ class MainActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(bgDark)
-            setPadding(24, 36, 24, 24)
+            setPadding(20, 32, 20, 20)
         }
 
-        // Header
         val title = TextView(this).apply {
             text = "MAS TV REMOTE PRO"
-            setTextColor(goldColor)
-            textSize = 20f
+            setTextColor(UiEffects.goldBright)
+            textSize = 21f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
         statusText = TextView(this).apply {
-            text = "جاري تهيئة الاتصال..."
-            setTextColor(silverColor)
+            text = "جاري فحص الشبكة والبلوتوث..."
+            setTextColor(UiEffects.silverMuted)
             textSize = 12f
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 20)
+            setPadding(0, 6, 0, 12)
         }
         root.addView(title)
         root.addView(statusText)
 
-        // Tabs Bar
+        // Discovery & IP Bar
+        val scanBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 14, 14, 14)
+            background = GradientDrawable().apply {
+                setColor(panelDark)
+                cornerRadius = 22f
+                setStroke(2, UiEffects.goldDark)
+            }
+        }
+
+        val ipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        ipInput = EditText(this).apply {
+            hint = "IP الشاشة (مثال 192.168.43.12)"
+            setHintTextColor(UiEffects.silverMuted)
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(18, 12, 18, 12)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B0C0F"))
+                cornerRadius = 16f
+                setStroke(1, UiEffects.goldBase)
+            }
+        }
+        val scanBtn = tactileButton("🔍 بحث", accentGold = true) {
+            discovery.startScan(ipInput.text.toString().trim())
+        }
+        ipRow.addView(ipInput, LinearLayout.LayoutParams(0, 105, 1f).apply { setMargins(0, 0, 10, 0) })
+        ipRow.addView(scanBtn, LinearLayout.LayoutParams(170, 105))
+        scanBox.addView(ipRow)
+
+        val devicesScroll = HorizontalScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+            setPadding(0, 10, 0, 0)
+        }
+        devicesContainer = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        devicesScroll.addView(devicesContainer)
+        scanBox.addView(devicesScroll)
+
+        root.addView(scanBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(0, 0, 0, 14)
+        })
+
+        // Tabs
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             weightSum = 3f
         }
-        val tabRemote = styledButton("الريموت", cardDark, goldColor) { showRemoteTab() }
-        val tabGame = styledButton("الألعاب", cardDark, silverColor) { showGamepadTab() }
-        val tabApps = styledButton("تطبيقات وبث", cardDark, silverColor) { showAppsTab() }
-
-        val tabParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            setMargins(6, 0, 6, 16)
-        }
-        tabs.addView(tabRemote, tabParams)
-        tabs.addView(tabGame, tabParams)
-        tabs.addView(tabApps, tabParams)
+        val tabParams = LinearLayout.LayoutParams(0, 108, 1f).apply { setMargins(5, 0, 5, 12) }
+        tabs.addView(tactileButton("الريموت", accentGold = true) { showRemoteTab() }, tabParams)
+        tabs.addView(tactileButton("الألعاب") { showGamepadTab() }, tabParams)
+        tabs.addView(tactileButton("تطبيقات وبث") { showAppsTab() }, tabParams)
         root.addView(tabs)
 
-        // Content Frame
         contentFrame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         root.addView(contentFrame)
 
         showRemoteTab()
         return root
+    }
+
+    private fun renderDevices(list: List<DiscoveredDevice>) {
+        devicesContainer.removeAllViews()
+        if (list.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "لم تظهر شاشات بعد — اضغط بحث أو أدخل IP"
+                setTextColor(UiEffects.silverMuted)
+                textSize = 12f
+            }
+            devicesContainer.addView(empty)
+            return
+        }
+
+        for (dev in list) {
+            val chip = tactileButton("${if (dev.transport == "BT") "📶" else "📡"} ${dev.name}\n${dev.address}") {
+                if (dev.transport == "WIFI") {
+                    ipInput.setText(dev.address.substringBefore(":"))
+                }
+                statusText.text = "تم تحديد: ${dev.name} (${dev.address})"
+                Toast.makeText(this, "تم اختيار ${dev.name}", Toast.LENGTH_SHORT).show()
+            }.apply {
+                textSize = 11f
+                setPadding(18, 8, 18, 8)
+            }
+            devicesContainer.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 105).apply {
+                setMargins(0, 0, 10, 0)
+            })
+        }
     }
 
     private fun showRemoteTab() {
@@ -163,45 +253,37 @@ class MainActivity : AppCompatActivity() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(8, 16, 8, 16)
+            setPadding(4, 10, 4, 16)
         }
 
-        // Power & Mute Row
         val topRow = LinearLayout(this).apply { weightSum = 2f }
-        topRow.addView(styledButton("⏻ تشغيل/إيقاف", Color.parseColor("#4A1212"), Color.WHITE) {
-            hid.sendConsumer(0x0030)
-        }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(8, 8, 8, 8) })
-        topRow.addView(styledButton("🔇 كتم الصوت") {
-            hid.sendConsumer(0x00E2)
-        }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(8, 8, 8, 8) })
+        topRow.addView(tactileButton("⏻ تشغيل/إيقاف", danger = true) { hid.sendConsumer(0x0030) },
+            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) })
+        topRow.addView(tactileButton("🔇 كتم") { hid.sendConsumer(0x00E2) },
+            LinearLayout.LayoutParams(0, 132, 1f).apply { setMargins(8, 6, 8, 10) })
         layout.addView(topRow)
 
-        // D-Pad
-        val up = styledButton("▲") { hid.sendKey(0x52) }
-        val left = styledButton("◀") { hid.sendKey(0x50) }
-        val ok = styledButton("OK", goldColor, Color.BLACK) { hid.sendKey(0x28) }
-        val right = styledButton("▶") { hid.sendKey(0x4F) }
-        val down = styledButton("▼") { hid.sendKey(0x51) }
+        layout.addView(tactileButton("▲") { hid.sendKey(0x52) },
+            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 12, 0, 8) })
 
-        layout.addView(up, LinearLayout.LayoutParams(220, 140).apply { setMargins(0, 24, 0, 8) })
         val midRow = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        midRow.addView(left, LinearLayout.LayoutParams(190, 140).apply { setMargins(8, 0, 8, 0) })
-        midRow.addView(ok, LinearLayout.LayoutParams(190, 140).apply { setMargins(8, 0, 8, 0) })
-        midRow.addView(right, LinearLayout.LayoutParams(190, 140).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("◀") { hid.sendKey(0x50) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("OK", accentGold = true) { hid.sendKey(0x28) }, LinearLayout.LayoutParams(188, 136).apply { setMargins(8, 0, 8, 0) })
+        midRow.addView(tactileButton("▶") { hid.sendKey(0x4F) }, LinearLayout.LayoutParams(184, 136).apply { setMargins(8, 0, 8, 0) })
         layout.addView(midRow)
-        layout.addView(down, LinearLayout.LayoutParams(220, 140).apply { setMargins(0, 8, 0, 24) })
 
-        // Back / Home / Play
+        layout.addView(tactileButton("▼") { hid.sendKey(0x51) },
+            LinearLayout.LayoutParams(220, 136).apply { setMargins(0, 8, 0, 18) })
+
         val navRow = LinearLayout(this).apply { weightSum = 3f }
-        navRow.addView(styledButton("↩ رجوع") { hid.sendConsumer(0x0224) }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(6, 6, 6, 6) })
-        navRow.addView(styledButton("⌂ الرئيسية") { hid.sendConsumer(0x0223) }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(6, 6, 6, 6) })
-        navRow.addView(styledButton("⏯ تشغيل") { hid.sendConsumer(0x00CD) }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("↩ رجوع") { hid.sendConsumer(0x0224) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("⌂ الرئيسية") { hid.sendConsumer(0x0223) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
+        navRow.addView(tactileButton("⏯ تشغيل") { hid.sendConsumer(0x00CD) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(6, 6, 6, 6) })
         layout.addView(navRow)
 
-        // Volume Row
         val volRow = LinearLayout(this).apply { weightSum = 2f }
-        volRow.addView(styledButton("🔊 صوت +") { hid.sendConsumer(0x00E9) }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(8, 16, 8, 8) })
-        volRow.addView(styledButton("🔉 صوت -") { hid.sendConsumer(0x00EA) }, LinearLayout.LayoutParams(0, 130, 1f).apply { setMargins(8, 16, 8, 8) })
+        volRow.addView(tactileButton("🔊 صوت +") { hid.sendConsumer(0x00E9) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
+        volRow.addView(tactileButton("🔉 صوت -") { hid.sendConsumer(0x00EA) }, LinearLayout.LayoutParams(0, 126, 1f).apply { setMargins(8, 12, 8, 8) })
         layout.addView(volRow)
 
         scroll.addView(layout)
@@ -213,119 +295,67 @@ class MainActivity : AppCompatActivity() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(16, 16, 16, 16)
+            setPadding(12, 12, 12, 12)
         }
 
-        val info = TextView(this).apply {
-            text = "وضع ذراع الألعاب (Bluetooth HID Gamepad)"
-            setTextColor(goldColor)
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 24)
-        }
-        layout.addView(info)
-
-        // Shoulder buttons L1 / R1
         val shoulders = LinearLayout(this).apply { weightSum = 2f }
-        shoulders.addView(createGameButton("L1", 0x10), LinearLayout.LayoutParams(0, 120, 1f).apply { setMargins(8, 8, 8, 16) })
-        shoulders.addView(createGameButton("R1", 0x20), LinearLayout.LayoutParams(0, 120, 1f).apply { setMargins(8, 8, 8, 16) })
+        shoulders.addView(tactileButton("L1", holdMask = 0x10), LinearLayout.LayoutParams(0, 122, 1f).apply { setMargins(8, 6, 8, 18) })
+        shoulders.addView(tactileButton("R1", holdMask = 0x20), LinearLayout.LayoutParams(0, 122, 1f).apply { setMargins(8, 6, 8, 18) })
         layout.addView(shoulders)
 
-        // Action Buttons Y / X / B / A
-        val rowY = createGameButton("Y", 0x08)
-        layout.addView(rowY, LinearLayout.LayoutParams(180, 140))
-
+        layout.addView(tactileButton("Y", accentGold = true, holdMask = 0x08), LinearLayout.LayoutParams(178, 138))
         val mid = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        mid.addView(createGameButton("X", 0x04), LinearLayout.LayoutParams(180, 140).apply { setMargins(8, 8, 8, 8) })
-        mid.addView(createGameButton("B", 0x02), LinearLayout.LayoutParams(180, 140).apply { setMargins(8, 8, 8, 8) })
+        mid.addView(tactileButton("X", holdMask = 0x04), LinearLayout.LayoutParams(178, 138).apply { setMargins(10, 10, 10, 10) })
+        mid.addView(tactileButton("B", holdMask = 0x02), LinearLayout.LayoutParams(178, 138).apply { setMargins(10, 10, 10, 10) })
         layout.addView(mid)
+        layout.addView(tactileButton("A", accentGold = true, holdMask = 0x01), LinearLayout.LayoutParams(178, 138))
 
-        val rowA = createGameButton("A", 0x01)
-        layout.addView(rowA, LinearLayout.LayoutParams(180, 140))
-
-        // Start / Select
         val sysRow = LinearLayout(this).apply { weightSum = 2f }
-        sysRow.addView(createGameButton("SELECT", 0x40), LinearLayout.LayoutParams(0, 110, 1f).apply { setMargins(8, 24, 8, 8) })
-        sysRow.addView(createGameButton("START", 0x80), LinearLayout.LayoutParams(0, 110, 1f).apply { setMargins(8, 24, 8, 8) })
+        sysRow.addView(tactileButton("SELECT", holdMask = 0x40), LinearLayout.LayoutParams(0, 114, 1f).apply { setMargins(8, 22, 8, 8) })
+        sysRow.addView(tactileButton("START", holdMask = 0x80), LinearLayout.LayoutParams(0, 114, 1f).apply { setMargins(8, 22, 8, 8) })
         layout.addView(sysRow)
 
         contentFrame.addView(layout)
-    }
-
-    private fun createGameButton(label: String, mask: Int): Button {
-        return styledButton(label, cardDark, goldColor) {}.apply {
-            setOnTouchListener { _, event ->
-                when (event.action) {
-                    MotionEvent.ACTION_DOWN -> {
-                        vibrate()
-                        hid.sendGamepad(mask)
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        hid.sendGamepad(0)
-                    }
-                }
-                true
-            }
-        }
     }
 
     private fun showAppsTab() {
         contentFrame.removeAllViews()
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 16, 16, 16)
+            setPadding(12, 10, 12, 10)
         }
 
-        val appsTitle = TextView(this).apply {
-            text = "فتح تطبيقات الشاشة (أو البحث عنها)"
-            setTextColor(goldColor)
-            textSize = 15f
-            setPadding(0, 8, 0, 12)
+        for (name in listOf("YouTube", "Netflix", "Google Play Store", "Live TV")) {
+            layout.addView(tactileButton("فتح $name") {
+                hid.sendConsumer(0x0223)
+                Toast.makeText(this, "تم إرسال أمر $name", Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 118).apply { setMargins(0, 6, 0, 6) })
         }
-        layout.addView(appsTitle)
-
-        val tvApps = listOf(
-            "YouTube" to "youtube",
-            "Netflix" to "netflix",
-            "Google Play Store" to "play store",
-            "Live TV" to "tv"
-        )
-        for ((name, _) in tvApps) {
-            layout.addView(styledButton("فتح $name") {
-                Toast.makeText(this, "تم إرسال أمر التشغيل لـ $name", Toast.LENGTH_SHORT).show()
-                hid.sendConsumer(0x0223) // Home
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120).apply { setMargins(0, 6, 0, 6) })
-        }
-
-        val castTitle = TextView(this).apply {
-            text = "عرض ملفات الهاتف على الشاشة (واي فاي / Hotspot)"
-            setTextColor(goldColor)
-            textSize = 15f
-            setPadding(0, 28, 0, 12)
-        }
-        layout.addView(castTitle)
 
         castUrlText = TextView(this).apply {
-            text = "اضغط بالأسفل لاختيار صورة أو فيديو من الهاتف لبثه محلياً"
-            setTextColor(silverColor)
+            text = "اختر صورة أو فيديو من الهاتف للبث عبر الواي فاي أو Hotspot"
+            setTextColor(UiEffects.silverMuted)
             textSize = 13f
-            setPadding(0, 0, 0, 12)
+            setPadding(0, 20, 0, 10)
         }
         layout.addView(castUrlText)
 
-        layout.addView(styledButton("📁 اختيار صورة أو فيديو للبث", goldColor, Color.BLACK) {
+        layout.addView(tactileButton("📁 اختيار ملف للبث", accentGold = true) {
             pickMediaLauncher.launch("*/*")
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 130).apply { setMargins(0, 6, 0, 12) })
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 128).apply { setMargins(0, 4, 0, 10) })
 
-        layout.addView(styledButton("🔗 فتح إعدادات الشاشة اللاسلكية (Cast)") {
+        layout.addView(tactileButton("🔗 إعدادات العرض اللاسلكي") {
             startActivity(Intent(android.provider.Settings.ACTION_CAST_SETTINGS))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 118))
 
         contentFrame.addView(layout)
     }
 
     override fun onDestroy() {
+        discovery.stop()
         hid.stop()
         mediaServer.stop()
+        UiEffects.release()
         super.onDestroy()
     }
 }
