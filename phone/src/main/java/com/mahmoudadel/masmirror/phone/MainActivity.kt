@@ -116,25 +116,27 @@ class MainActivity : Activity(), StreamClient.Listener {
     private fun buildUi(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
+            setPadding(dp(12), dp(12), dp(12), dp(24))
             setBackgroundColor(Color.parseColor("#0E1216"))
         }
 
         root.addView(label("Mas Mirror", 24f, Color.WHITE))
-        status = label("", 14f, Color.parseColor("#9FB3C8"))
+        status = label("", 13f, Color.parseColor("#9FB3C8"))
         root.addView(status)
 
+        // بحث / إقران / اتصال, the same three actions as his SatLive remote screen
         val hostRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         hostField = EditText(this).apply {
-            hint = "IP التلفزيون (192.168.1.23)"
+            hint = "IP التلفزيون (192.168.1.222)"
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#607080"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f)
         }
         hostRow.addView(hostField)
-        hostRow.addView(button("ربط") { startPairing() })
-        hostRow.addView(button("بحث في الشبكة") { showFinder() })
+        hostRow.addView(button("بحث") { showFinder() })
+        hostRow.addView(button("إقران") { startPairing() })
+        hostRow.addView(button("اتصال") { connectRemote() })
         root.addView(hostRow)
 
         val box = AspectBox(this).apply {
@@ -150,52 +152,26 @@ class MainActivity : Activity(), StreamClient.Listener {
         stats = label("مفيش بث", 12f, Color.parseColor("#8AB4F8"))
         root.addView(stats)
 
-        val qualityRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        qualityRow.addView(button("تلقائي") { setAuto(true) })
-        qualityRow.addView(button("1080p") { setQuality(Quality.P1080) })
-        qualityRow.addView(button("720p") { setQuality(Quality.P720) })
-        qualityRow.addView(button("480p") { setQuality(Quality.P480) })
-        root.addView(qualityRow)
+        root.addView(buttonRow("افتح تطبيق التلفزيون" to { launchTvApp() }, "ابدأ البث" to { startStream() }, "إيقاف" to { stopStream() }))
+        root.addView(buttonRow("تلقائي" to { setAuto(true) }, "1080p" to { setQuality(Quality.P1080) }, "720p" to { setQuality(Quality.P720) }, "480p" to { setQuality(Quality.P480) }))
 
-        val actionRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actionRow.addView(button("افتح تطبيق التلفزيون") { launchTvApp() })
-        actionRow.addView(button("ابدأ البث") { startStream() })
-        actionRow.addView(button("إيقاف") { stopStream() })
-        root.addView(actionRow)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        grid.addView(row(listOf("" to {}, "▲" to { key(Keys.DPAD_UP) }, "" to {})))
+        grid.addView(row(listOf("◀" to { key(Keys.DPAD_LEFT) }, "OK" to { key(Keys.DPAD_CENTER) }, "▶" to { key(Keys.DPAD_RIGHT) })))
+        grid.addView(row(listOf("" to {}, "▼" to { key(Keys.DPAD_DOWN) }, "" to {})))
+        root.addView(grid)
 
-        root.addView(dpad())
-
-        val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        navRow.addView(button("رجوع") { key(Keys.BACK) })
-        navRow.addView(button("الرئيسية") { key(Keys.HOME) })
-        navRow.addView(button("قائمة") { key(Keys.MENU) })
-        navRow.addView(button("تشغيل") { key(Keys.MEDIA_PLAY_PAUSE) })
-        root.addView(navRow)
-
-        val volRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        volRow.addView(button("صوت +") { key(Keys.VOLUME_UP) })
-        volRow.addView(button("صوت -") { key(Keys.VOLUME_DOWN) })
-        volRow.addView(button("كتم") { key(Keys.VOLUME_MUTE) })
-        volRow.addView(button("تشغيل/إطفاء") { key(Keys.POWER) })
-        root.addView(volRow)
-
-        val voiceRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        voiceRow.addView(button("🎙 اضغط واتكلم") { pushToTalk() })
-        voiceRow.addView(button(if (prefs.tvVoice) "صوت التلفزيون" else "تعرف على الموبايل") {
-            prefs.tvVoice = !prefs.tvVoice
-            Toast.makeText(this, if (prefs.tvVoice) "الصوت هيتبعت للتلفزيون" else "التعرف هيشتغل على الموبايل", Toast.LENGTH_SHORT).show()
-            recreate()
-        })
-        root.addView(voiceRow)
-
-        val extraRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        extraRow.addView(button("تحديث تطبيق التلفزيون") {
+        root.addView(buttonRow("رجوع" to { key(Keys.BACK) }, "الرئيسية" to { key(Keys.HOME) }, "قائمة" to { key(Keys.MENU) }))
+        root.addView(buttonRow("INPUT" to { key(Keys.TV_INPUT) }, "إعدادات" to { key(Keys.SETTINGS) }, "بحث" to { key(Keys.SEARCH) }))
+        root.addView(buttonRow("VOL-" to { key(Keys.VOLUME_DOWN) }, "MUTE" to { key(Keys.VOLUME_MUTE) }, "VOL+" to { key(Keys.VOLUME_UP) }))
+        root.addView(buttonRow("CH-" to { key(Keys.CHANNEL_DOWN) }, "CH+" to { key(Keys.CHANNEL_UP) }, "TV" to { key(Keys.TV) }))
+        root.addView(buttonRow("دليل" to { key(Keys.GUIDE) }, "⏪" to { key(Keys.MEDIA_REWIND) }, "⏯" to { key(Keys.MEDIA_PLAY_PAUSE) }, "⏩" to { key(Keys.MEDIA_FAST_FORWARD) }))
+        root.addView(buttonRow("⏮" to { key(Keys.MEDIA_PREVIOUS) }, "⏭" to { key(Keys.MEDIA_NEXT) }, "⏹" to { key(Keys.MEDIA_STOP) }, "تشغيل/إطفاء" to { key(Keys.POWER) }))
+        root.addView(buttonRow("يوتيوب" to { atv.openLink("https://www.youtube.com/tv") }, "نتفليكس" to { atv.openLink("https://www.netflix.com/tv") }))
+        root.addView(buttonRow("🎙 اتكلم" to { pushToTalk() }, "تحديث تطبيق التلفزيون" to {
             startActivity(Intent(this, UpdateActivity::class.java))
-        })
-        extraRow.addView(button("إعدادات التلفزيون") { tvSettings() })
-        extraRow.addView(button("سجل أعطال التلفزيون") { fetchTvCrashLog() })
-        extraRow.addView(button("تفاصيل الربط") { showPairingTrace() })
-        root.addView(extraRow)
+        }))
+        root.addView(buttonRow("إعدادات التلفزيون" to { tvSettings() }, "تفاصيل الربط" to { showPairingTrace() }, "سجل الأعطال" to { fetchTvCrashLog() }))
 
         root.addView(label(
             "ملاحظات: الشاشات المحمية بـ DRM تطلع سوداء، ولازم تقبل نافذة التصوير على التلفزيون مرة كل جلسة.",
@@ -204,6 +180,24 @@ class MainActivity : Activity(), StreamClient.Listener {
         ))
 
         return ScrollView(this).apply { addView(root) }
+    }
+
+    private fun buttonRow(vararg items: Pair<String, () -> Unit>): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((text, action) in items) row.addView(button(text, action))
+        return row
+    }
+
+    private fun row(items: List<Pair<String, () -> Unit>>): View {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for ((text, action) in items) {
+            if (text.isEmpty()) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(52), 1f))
+            } else {
+                row.addView(button(text, action))
+            }
+        }
+        return row
     }
 
     private fun dp(value: Int): Int =
@@ -224,26 +218,6 @@ class MainActivity : Activity(), StreamClient.Listener {
         minWidth = 0
         minimumWidth = 0
         setPadding(dp(4), dp(8), dp(4), dp(8))
-    }
-
-    private fun dpad(): View {
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        grid.addView(dpadRow(listOf("" to { }, "▲" to { key(Keys.DPAD_UP) }, "" to { })))
-        grid.addView(dpadRow(listOf("◀" to { key(Keys.DPAD_LEFT) }, "OK" to { key(Keys.DPAD_CENTER) }, "▶" to { key(Keys.DPAD_RIGHT) })))
-        grid.addView(dpadRow(listOf("" to { }, "▼" to { key(Keys.DPAD_DOWN) }, "" to { })))
-        return grid
-    }
-
-    private fun dpadRow(items: List<Pair<String, () -> Unit>>): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for ((text, action) in items) {
-            if (text.isEmpty()) {
-                row.addView(View(this), LinearLayout.LayoutParams(0, dp(48), 1f))
-            } else {
-                row.addView(button(text, action))
-            }
-        }
-        return row
     }
 
     private fun setStatus(text: String) {

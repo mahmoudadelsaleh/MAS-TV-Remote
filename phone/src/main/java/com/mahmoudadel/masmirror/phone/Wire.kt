@@ -75,6 +75,14 @@ object Keys {
     const val WAKEUP = 224
     const val TV_INPUT = 178
     const val INFO = 165
+    const val SETTINGS = 176
+    const val TV = 170
+    const val GUIDE = 172
+    const val CHANNEL_UP = 166
+    const val CHANNEL_DOWN = 167
+    const val MEDIA_STOP = 86
+    const val MEDIA_REWIND = 89
+    const val MEDIA_FAST_FORWARD = 90
 }
 
 /** Feature bits the phone asks for in the remote handshake. */
