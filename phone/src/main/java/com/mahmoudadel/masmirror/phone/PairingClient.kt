@@ -16,6 +16,11 @@ import javax.net.ssl.SSLSocket
  * code, exactly as the Google pairing library does it. The TV shows the client name from
  * the request, so the dialog he accepts says "Mas Mirror".
  */
+/** Why pairing failed, in words a person can act on. */
+class PairingException(val kind: Kind, override val message: String) : Exception(message) {
+    enum class Kind { REFUSED, TIMEOUT, TLS, CODE, TV, OTHER }
+}
+
 class PairingClient(
     private val host: String,
     private val keyPair: KeyPair,
@@ -26,22 +31,44 @@ class PairingClient(
 
     fun pair(code: String, log: (String) -> Unit): Result {
         if (code.length != 6 || code.toIntOrNull(16) == null) {
-            throw IOException("الكود لازم يكون ٦ أرقام أو حروف من شاشة التلفزيون")
+            throw PairingException(
+                PairingException.Kind.CODE,
+                "الكود لازم يكون ٦ خانات (أرقام أو حروف) زي اللي على شاشة التلفزيون"
+            )
         }
         val context = Certs.sslContext(keyPair, certificate, pin = null, trustAnything = true)
-        val socket = context.socketFactory.createSocket(host, PORT) as SSLSocket
+        val socket = try {
+            context.socketFactory.createSocket(host, PORT) as SSLSocket
+        } catch (t: Throwable) {
+            throw translate(t)
+        }
         socket.soTimeout = 12_000
         try {
             socket.startHandshake()
+        } catch (t: Throwable) {
+            try { socket.close() } catch (_: Throwable) {}
+            throw PairingException(
+                PairingException.Kind.TLS,
+                "التلفزيون رفض الاتصال المشفر على 6466. اتأكد إن خدمة ريموت التلفزيون شغالة " +
+                    "(الإعدادات > الريموت والأجهزة > ريموت التلفزيون)."
+            )
+        }
+        try {
             val serverCertificate = socket.session.peerCertificates.first() as X509Certificate
             val out = socket.outputStream
             val inp = socket.inputStream
             send(out, request())
             log("بعتناه طلب الربط")
             while (true) {
-                val message = readMessage(inp) ?: throw IOException("التلفزيون قفل الاتصال")
+                val message = readMessage(inp) ?: throw PairingException(
+                    PairingException.Kind.TV,
+                    "التلفزيون قفل الاتصال قبل ما الربط يخلص. جرب تاني واقبل الرسالة على الشاشة."
+                )
                 val status = message.int(2, 0)
-                if (status != 0 && status != 200) throw IOException("التلفزيون رفض الربط (كود $status)")
+                if (status != 0 && status != 200) throw PairingException(
+                    PairingException.Kind.TV,
+                    "التلفزيون رفض الربط (كود $status). غالباً الكود قديم، خده من الشاشة من جديد."
+                )
                 when {
                     message.has(11) -> {
                         send(out, options())
@@ -77,9 +104,32 @@ class PairingClient(
         digest.update(hexToBytes(code.substring(2)))
         val hash = digest.digest()
         if ((hash[0].toInt() and 0xFF) != code.substring(0, 2).toInt(16)) {
-            throw IOException("الكود مش مطابق للي على شاشة التلفزيون")
+            throw PairingException(
+                PairingException.Kind.CODE,
+                "الكود مش مطابق لللي على شاشة التلفزيون. اتأكد إنك بتقراه صح وجربه تاني."
+            )
         }
         return hash
+    }
+
+    private fun translate(t: Throwable): PairingException = when (t) {
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> PairingException(
+            PairingException.Kind.REFUSED,
+            "مفيش حاجة بتسمع على $host:6466. اتأكد إن الـ IP صح وإن التلفزيون على نفس الشبكة، " +
+                "وإن ريموت التلفزيون مفعّل في إعداداته."
+        )
+        is java.net.SocketTimeoutException -> PairingException(
+            PairingException.Kind.TIMEOUT,
+            "التلفزيون ماردش على $host:6466 في الوقت المتوقع. جرب تقرب من الراوتر."
+        )
+        is java.net.UnknownHostException -> PairingException(
+            PairingException.Kind.REFUSED,
+            "العنوان $host مش صالح. اكتب IP زي 192.168.1.23"
+        )
+        else -> PairingException(
+            PairingException.Kind.OTHER,
+            "فشل الاتصال بـ $host:6466 (${t.javaClass.simpleName}: ${t.message})"
+        )
     }
 
     private fun hexToBytes(text: String): ByteArray {
