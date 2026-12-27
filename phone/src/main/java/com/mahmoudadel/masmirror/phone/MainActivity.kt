@@ -53,9 +53,11 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StepLog.add(this, "MainActivity.onCreate enter")
         // The very first frame is a plain static screen. No storage, no crypto, no
         // network, no dialog: anything that can throw runs after this frame is up.
         setContentView(welcome())
+        StepLog.add(this, "first frame set")
         main.post { startRealUi() }
     }
 
@@ -85,8 +87,11 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
     /** Everything else, after the first frame, and never allowed to kill the app. */
     private fun startRealUi() {
         try {
+            StepLog.add(this, "startRealUi")
             prefs = Prefs(this)
+            StepLog.add(this, "prefs ok")
             setContentView(buildUi())
+            StepLog.add(this, "ui built")
             hostField.setText(prefs.host)
             setStatus(if (prefs.paired) "مربوط مع ${prefs.tvName.ifBlank { "التلفزيون" }}" else "مش مربوط لسه")
             main.post { showLastCrash() }
@@ -272,11 +277,20 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
     }
 
     private fun showLastCrash() {
-        val text = CrashLog.read(this) ?: return
+        val crash = CrashLog.read(this)
+        val steps = StepLog.read(this)
+        if (crash == null && steps.isBlank()) return
+        val body = buildString {
+            if (crash != null) append("آخر عطل:\n").append(crash.take(2500)).append("\n\n")
+            append("آخر خطوات:\n").append(steps.takeLast(1500))
+        }
         AlertDialog.Builder(this)
-            .setTitle("آخر عطل في التطبيق")
-            .setMessage(text.take(4000))
-            .setPositiveButton("امسح") { _, _ -> CrashLog.clear(this) }
+            .setTitle("تقرير آخر تشغيل")
+            .setMessage(body)
+            .setPositiveButton("امسح") { _, _ ->
+                CrashLog.clear(this)
+                StepLog.clear(this)
+            }
             .setNegativeButton("سيبها", null)
             .show()
     }
