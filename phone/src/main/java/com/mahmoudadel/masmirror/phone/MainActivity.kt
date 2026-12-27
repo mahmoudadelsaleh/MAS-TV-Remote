@@ -33,7 +33,7 @@ import java.io.File
  * The phone side: pair once, then control the TV, watch its screen and update its app.
  * Every label is Arabic; protocol terms stay in Latin script.
  */
-class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
+class MainActivity : Activity(), StreamClient.Listener {
 
     private lateinit var prefs: Prefs
     private lateinit var status: TextView
@@ -41,15 +41,10 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
     private lateinit var hostField: EditText
     private lateinit var surfaceView: SurfaceView
 
-    private var remote: RemoteClient? = null
+    private lateinit var atv: AtvClient
     private var stream: StreamClient? = null
-    private var keyPair = null as java.security.KeyPair?
-    private var certificate = null as java.security.cert.X509Certificate?
 
     private val main = Handler(Looper.getMainLooper())
-    private var voiceSession = -1
-    private var voiceRecord: AudioRecord? = null
-    private var voiceThread: Thread? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,28 +109,6 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             })
         } catch (_: Throwable) {
         }
-    }
-
-    /** Key pair and certificate are made on first use, never on the startup path. */
-    private fun ensureKeys(onReady: () -> Unit) {
-        if (keyPair != null && certificate != null) {
-            onReady()
-            return
-        }
-        setStatus("بجهز مفاتيح الربط ...")
-        Thread {
-            try {
-                val pair = Certs.loadOrCreateKeyPair(File(filesDir, "certs").apply { mkdirs() })
-                val cert = Certs.certificateFor(pair)
-                main.post {
-                    keyPair = pair
-                    certificate = cert
-                    onReady()
-                }
-            } catch (t: Throwable) {
-                main.post { setStatus("تعذر تجهيز مفاتيح الربط: ${t.message}") }
-            }
-        }.start()
     }
 
     // region UI
@@ -371,75 +344,57 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             Toast.makeText(this, "اكتب IP التلفزيون الأول", Toast.LENGTH_SHORT).show()
             return
         }
+        PairingTrace.clear()
+        setStatus("بنتصل بـ $host عشان التلفزيون يعرض الكود ...")
+        Thread {
+            try {
+                val session = atv.startPairing(host)
+                prefs.host = host
+                main.post { askForCode(host, session) }
+            } catch (t: Throwable) {
+                setStatus("فشل بدء الربط: ${t.javaClass.simpleName} ${t.message ?: ""}")
+                main.post { showPairingTrace() }
+            }
+        }.start()
+    }
+
+    /** The TV shows the code only after the pairing request, so it is asked for in a second step. */
+    private fun askForCode(host: String, session: AtvClient.PairSession) {
         val input = EditText(this).apply {
             hint = "الكود اللي على شاشة التلفزيون"
             inputType = InputType.TYPE_CLASS_TEXT
         }
         AlertDialog.Builder(this)
-            .setTitle("كود الربط")
-            .setMessage("على التلفزيون: الإعدادات > الريموت والأجهزة > ريموت التلفزيون، هتلاقي كود ٦ خانات.")
+            .setTitle("الكود من شاشة التلفزيون")
+            .setMessage("بص على شاشة التلفزيون: هيظهر كود ٦ خانات (٠-٩ و A-F). اكتبه هنا بسرعة، الاتصال مفتوح دلوقتي.")
             .setView(input)
-            .setPositiveButton("ربط") { _, _ -> pair(host, input.text.toString().trim()) }
-            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("ربط") { _, _ ->
+                val code = input.text.toString().trim()
+                Thread {
+                    val ok = atv.finishPairing(session, code)
+                    if (ok) {
+                        prefs.paired = true
+                        setStatus("تم الربط مع $host")
+                        atv.connect(host)
+                    } else {
+                        setStatus("الكود مش مطابق أو التلفزيون رفض. جرب تاني واقرأ الكود من الشاشة.")
+                        main.post { showPairingTrace() }
+                    }
+                }.start()
+            }
+            .setNegativeButton("إلغاء") { _, _ ->
+                try { session.sock.close() } catch (_: Throwable) {}
+                setStatus("ألغينا الربط")
+            }
             .show()
     }
 
-    private fun pair(host: String, code: String) {
-        setStatus("جاري الربط مع $host ...")
-        ensureKeys {
-            val pair = keyPair
-            val cert = certificate
-            if (pair == null || cert == null) {
-                setStatus("مش قادر أجهز مفاتيح الربط")
-                return@ensureKeys
-            }
-            Thread {
-                try {
-                    val result = PairingClient(host, pair, cert, "Mas Mirror").pair(code) { line ->
-                        setStatus(line)
-                    }
-                    prefs.host = host
-                    prefs.savePin(result.serverPublicKey)
-                    prefs.paired = true
-                    setStatus("تم الربط مع $host")
-                    connectRemote()
-                } catch (t: PairingException) {
-                    setStatus(t.message)
-                    main.post {
-                        Toast.makeText(this, t.message, Toast.LENGTH_LONG).show()
-                        showPairingTrace()
-                    }
-                } catch (t: Throwable) {
-                    setStatus("فشل الربط: ${t.javaClass.simpleName} ${t.message}")
-                }
-            }.start()
-        }
-    }
-
     private fun connectRemote() {
-        val pin = prefs.loadPin()
-        if (!prefs.paired || pin == null) {
+        if (!prefs.paired || prefs.host.isBlank()) {
             setStatus("محتاج تربط مع التلفزيون الأول")
             return
         }
-        ensureKeys {
-            val pair = keyPair
-            val cert = certificate
-            if (pair == null || cert == null) {
-                setStatus("مش قادر أجهز مفاتيح الربط")
-                return@ensureKeys
-            }
-            remote?.close()
-            val client = RemoteClient(prefs.host, pair, cert, pin, this)
-            remote = client
-            Thread {
-                try {
-                    client.connect()
-                } catch (t: Throwable) {
-                    setStatus("مش قادر أتصل بالتلفزيون: ${t.message}")
-                }
-            }.start()
-        }
+        atv.connect(prefs.host)
     }
 
     /**
@@ -507,22 +462,27 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
     // region remote commands
 
     private fun key(code: Int) {
-        val client = remote
-        if (client == null || !client.isReady) {
+        if (!atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
-        client.sendKey(code)
+        atv.key(code)
     }
 
     private fun launchTvApp() {
-        val client = remote ?: return
-        client.sendAppLink(Wire.APP_LINK_START)
+        if (!atv.ready) {
+            setStatus("الريموت مش متصل")
+            return
+        }
+        atv.openLink(Wire.APP_LINK_START)
         setStatus("بعتنا أمر فتح تطبيق التلفزيون")
     }
 
     private fun tvSettings() {
-        val client = remote ?: return
+        if (!atv.ready) {
+            setStatus("الريموت مش متصل")
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("إعدادات التلفزيون")
             .setItems(arrayOf("السماح بالرسم فوق التطبيقات", "السماح بتثبيت التطبيقات", "صفحة التطبيق")) { _, which ->
@@ -531,7 +491,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
                     1 -> "install"
                     else -> "appinfo"
                 }
-                client.sendAppLink(Wire.settingsLink(screen))
+                atv.openLink(Wire.settingsLink(screen))
                 setStatus("فتحنا إعدادات $screen على التلفزيون")
             }
             .show()
@@ -615,28 +575,6 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     // endregion
 
-    // region remote callbacks
-
-    override fun onReady(deviceName: String) {
-        prefs.tvName = deviceName
-        setStatus("الريموت متصل: $deviceName")
-    }
-
-    override fun onPower(isOn: Boolean) {
-        main.post { setStatus(if (isOn) "التلفزيون شغال" else "التلفزيون في وضع الاستعداد") }
-    }
-
-    override fun onVolume(level: Int, max: Int, muted: Boolean) {
-        main.post { setStatus("الصوت $level/$max${if (muted) " (مكتوم)" else ""}") }
-    }
-
-    override fun onVoiceSession(sessionId: Int) {
-        voiceSession = sessionId
-        startVoiceRecording()
-    }
-
-    override fun onError(text: String) = setStatus(text)
-
     // endregion
 
     // region voice
@@ -646,64 +584,8 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 42)
             return
         }
-        if (prefs.tvVoice && remote?.isReady == true) {
-            setStatus("بجهز ميكروفون التلفزيون ...")
-            voiceSession = -1
-            remote?.startVoice()
-            main.postDelayed({
-                if (voiceSession < 0) {
-                    setStatus("التلفزيون ماردش على الصوت، هنستخدم التعرف على الموبايل")
-                    startPhoneRecognition()
-                }
-            }, 2500)
-        } else {
-            startPhoneRecognition()
-        }
-    }
-
-    private fun startVoiceRecording() {
-        val sampleRate = 8000
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
-        val record = try {
-            AudioRecord.Builder()
-                .setAudioSource(MediaRecorder.AudioSource.MIC)
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(maxOf(minBuf * 2, 8192))
-                .build()
-        } catch (t: Throwable) {
-            setStatus("الميكروفون مش متاح")
-            return
-        }
-        voiceRecord = record
-        record.startRecording()
-        setStatus("بتكلم التلفزيون ...")
-        voiceThread = Thread({
-            val buffer = ByteArray(4096)
-            var started = System.currentTimeMillis()
-            while (System.currentTimeMillis() - started < 8000 && voiceSession >= 0) {
-                val read = record.read(buffer, 0, buffer.size)
-                if (read > 0) remote?.sendVoiceChunk(buffer.copyOf(read), voiceSession)
-            }
-            finishVoice()
-        }, "ptt").apply { start() }
-    }
-
-    private fun finishVoice() {
-        val session = voiceSession
-        voiceSession = -1
-        try { voiceRecord?.stop() } catch (_: Throwable) {}
-        try { voiceRecord?.release() } catch (_: Throwable) {}
-        voiceRecord = null
-        if (session >= 0) remote?.endVoice(session)
-        setStatus("خلصت الكلام")
+        // The SatLive client speaks keys and app links only; voice goes through the phone.
+        startPhoneRecognition()
     }
 
     private fun startPhoneRecognition() {
@@ -738,8 +620,8 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             command.contains("رجوع") || command.contains("back") -> key(Keys.BACK)
             command.contains("رئيسي") || command.contains("home") -> key(Keys.HOME)
             command.contains("صوت") && command.contains("علي") -> key(Keys.VOLUME_UP)
-            command.contains("يوتيوب") || command.contains("youtube") -> remote?.sendAppLink("https://www.youtube.com/tv")
-            command.contains("نتفليكس") || command.contains("netflix") -> remote?.sendAppLink("https://www.netflix.com/tv")
+            command.contains("يوتيوب") || command.contains("youtube") -> atv.openLink("https://www.youtube.com/tv")
+            command.contains("نتفليكس") || command.contains("netflix") -> atv.openLink("https://www.netflix.com/tv")
             else -> key(Keys.DPAD_CENTER)
         }
     }
@@ -749,7 +631,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
     override fun onResume() {
         super.onResume()
         try {
-            if (prefs.paired && remote?.isReady != true) connectRemote()
+            if (prefs.paired && !atv.ready) connectRemote()
         } catch (t: Throwable) {
             setStatus("تعذر الاتصال: ${t.message}")
         }
@@ -757,8 +639,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onDestroy() {
         stopStream()
-        remote?.close()
-        finishVoice()
+        if (this::atv.isInitialized) atv.close()
         super.onDestroy()
     }
 
