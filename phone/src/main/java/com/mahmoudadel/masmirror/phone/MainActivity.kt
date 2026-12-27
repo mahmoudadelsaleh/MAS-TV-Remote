@@ -37,6 +37,7 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     private lateinit var prefs: Prefs
     private lateinit var status: TextView
+    private lateinit var netLine: TextView
     private lateinit var stats: TextView
     private lateinit var hostField: EditText
     private lateinit var surfaceView: SurfaceView
@@ -123,6 +124,8 @@ class MainActivity : Activity(), StreamClient.Listener {
         root.addView(label("Mas Mirror", 24f, Color.WHITE))
         status = label("", 13f, Color.parseColor("#9FB3C8"))
         root.addView(status)
+        netLine = label("", 11f, Color.parseColor("#607080"))
+        root.addView(netLine)
 
         // بحث / إقران / اتصال, the same three actions as his SatLive remote screen
         val hostRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -295,6 +298,10 @@ class MainActivity : Activity(), StreamClient.Listener {
                         String(body, Charsets.UTF_8)
                     }
                 }
+            } catch (t: java.net.SocketTimeoutException) {
+                "تطبيق التلفزيون مش شغال (مفيش رد على 47811). افتحه من زر افتح تطبيق التلفزيون الأول."
+            } catch (t: java.net.ConnectException) {
+                "تطبيق التلفزيون مش شغال (المنفذ 47811 مقفول). افتحه من زر افتح تطبيق التلفزيون الأول."
             } catch (t: Throwable) {
                 "مش قادر أجيب السجل: ${t.message}"
             }
@@ -312,17 +319,56 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     // region pairing
 
+    private fun atvOrNull(): AtvClient? {
+        if (!this::atv.isInitialized) {
+            setStatus("الريموت لسه مش جاهز، استنى ثانية وجرب تاني")
+            return null
+        }
+        return atv
+    }
+
+    /** Shows the phone's own address next to the TV's and says when they cannot meet. */
+    private fun refreshNet() {
+        val local = NetCheck.local()
+        val tv = hostField.text.toString().trim().ifBlank { prefs.host }
+        val phone = local.address ?: "مش على واي فاي"
+        val same = if (local.address != null && tv.isNotBlank()) {
+            if (NetCheck.sameSubnet(local.address, tv)) "نفس الشبكة" else "شبكة مختلفة"
+        } else {
+            "غير معروف"
+        }
+        netLine.text = "الموبايل: $phone · التلفزيون: ${tv.ifBlank { "?" }} · $same"
+    }
+
+    private fun requireLan(tvHost: String): Boolean {
+        val local = NetCheck.local()
+        if (!local.onLan || local.address == null) {
+            setStatus("انت مش على نفس شبكة التلفزيون — وصّل الواي فاي الأول")
+            return false
+        }
+        if (tvHost.isNotBlank() && !NetCheck.sameSubnet(local.address, tvHost)) {
+            setStatus(
+                "الموبايل على ${NetCheck.subnet(local.address)}.x والتلفزيون على " +
+                    "${NetCheck.subnet(tvHost)}.x — لازم يكونوا على نفس الراوتر"
+            )
+            return false
+        }
+        return true
+    }
+
     private fun startPairing() {
         val host = hostField.text.toString().trim()
         if (host.isEmpty()) {
             Toast.makeText(this, "اكتب IP التلفزيون الأول", Toast.LENGTH_SHORT).show()
             return
         }
+        val client = atvOrNull() ?: return
+        if (!requireLan(host)) return
         PairingTrace.clear()
         setStatus("بنتصل بـ $host عشان التلفزيون يعرض الكود ...")
         Thread {
             try {
-                val session = atv.startPairing(host)
+                val session = client.startPairing(host)
                 prefs.host = host
                 main.post { askForCode(host, session) }
             } catch (t: Throwable) {
@@ -334,6 +380,7 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     /** The TV shows the code only after the pairing request, so it is asked for in a second step. */
     private fun askForCode(host: String, session: AtvClient.PairSession) {
+        val client = atvOrNull() ?: return
         val input = EditText(this).apply {
             hint = "الكود اللي على شاشة التلفزيون"
             inputType = InputType.TYPE_CLASS_TEXT
@@ -345,11 +392,11 @@ class MainActivity : Activity(), StreamClient.Listener {
             .setPositiveButton("ربط") { _, _ ->
                 val code = input.text.toString().trim()
                 Thread {
-                    val ok = atv.finishPairing(session, code)
+                    val ok = client.finishPairing(session, code)
                     if (ok) {
                         prefs.paired = true
                         setStatus("تم الربط مع $host")
-                        atv.connect(host)
+                        client.connect(host)
                     } else {
                         setStatus("الكود مش مطابق أو التلفزيون رفض. جرب تاني واقرأ الكود من الشاشة.")
                         main.post { showPairingTrace() }
@@ -368,7 +415,9 @@ class MainActivity : Activity(), StreamClient.Listener {
             setStatus("محتاج تربط مع التلفزيون الأول")
             return
         }
-        atv.connect(prefs.host)
+        val client = atvOrNull() ?: return
+        if (!requireLan(prefs.host)) return
+        client.connect(prefs.host)
     }
 
     /**
@@ -437,7 +486,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     // region remote commands
 
     private fun key(code: Int) {
-        if (!atv.ready) {
+        if (!this::atv.isInitialized || !atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -445,7 +494,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     }
 
     private fun launchTvApp() {
-        if (!atv.ready) {
+        if (!this::atv.isInitialized || !atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -454,7 +503,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     }
 
     private fun tvSettings() {
-        if (!atv.ready) {
+        if (!this::atv.isInitialized || !atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -483,6 +532,7 @@ class MainActivity : Activity(), StreamClient.Listener {
             setStatus("اكتب IP التلفزيون")
             return
         }
+        if (!requireLan(host)) return
         val client = StreamClient(host, this)
         stream = client
         client.setSurface(surfaceView.holder.surface)
@@ -606,6 +656,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     override fun onResume() {
         super.onResume()
         try {
+            if (this::netLine.isInitialized) refreshNet()
             if (prefs.paired && !atv.ready) connectRemote()
         } catch (t: Throwable) {
             setStatus("تعذر الاتصال: ${t.message}")
