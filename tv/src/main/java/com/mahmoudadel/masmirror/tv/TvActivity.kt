@@ -18,6 +18,8 @@ import android.util.Log
  */
 class TvActivity : Activity() {
     private var askedConsent = false
+    /** True when the consent dialog was raised for the fast (MJPEG) path. */
+    private var pendingFast = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,12 +51,20 @@ class TvActivity : Activity() {
                 UpdateService.start(this)
                 finish()
             }
+            host == "mjpeg" -> requestCapture(fast = true)
             else -> requestCapture()
         }
     }
 
-    private fun requestCapture() {
-        if (CaptureService.state.running) {
+    private fun requestCapture(fast: Boolean = false) {
+        pendingFast = fast
+        if (fast) {
+            if (MjpegHub.running) {
+                // Fast mode is already serving: nothing must appear on the TV.
+                finish()
+                return
+            }
+        } else if (CaptureService.state.running) {
             // Already capturing: nothing must appear on the TV.
             finish()
             return
@@ -76,7 +86,11 @@ class TvActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_CAPTURE) return
         if (resultCode == RESULT_OK && data != null) {
-            start(this, resultCode, data)
+            if (pendingFast) {
+                MjpegService.start(this, resultCode, data)
+            } else {
+                start(this, resultCode, data)
+            }
         } else {
             Log.i(TAG, "capture consent denied")
         }

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -23,10 +24,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -41,6 +44,9 @@ class MainActivity : Activity(), StreamClient.Listener {
     private lateinit var stats: TextView
     private lateinit var hostField: EditText
     private lateinit var surfaceView: SurfaceView
+    private lateinit var imageView: ImageView
+    private lateinit var fastLine: TextView
+    private var mjpeg: MjpegClient? = null
 
     /** Always the one singleton from AtvHub; created on first use, never a field that can be unset. */
     private val atv: AtvClient
@@ -152,6 +158,13 @@ class MainActivity : Activity(), StreamClient.Listener {
         }
         surfaceView = SurfaceView(this)
         box.addView(surfaceView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        // Fast mode draws decoded JPEG frames here instead of through a decoder surface.
+        imageView = ImageView(this).apply {
+            visibility = View.GONE
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+        }
+        box.addView(imageView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(box)
 
         stats = label("مفيش بث", 12f, Color.parseColor("#8AB4F8"))
@@ -159,6 +172,21 @@ class MainActivity : Activity(), StreamClient.Listener {
 
         root.addView(buttonRow("افتح تطبيق التلفزيون" to { launchTvApp() }, "ابدأ البث" to { startStream() }, "إيقاف" to { stopStream() }))
         root.addView(buttonRow("تلقائي" to { setAuto(true) }, "1080p" to { setQuality(Quality.P1080) }, "720p" to { setQuality(Quality.P720) }, "480p" to { setQuality(Quality.P480) }))
+
+        // The second path: a picture without pairing at all. Slower and heavier on the TV,
+        // but it needs nothing from the remote protocol, so it also tells us where a
+        // problem is: if this shows a picture, the network and the TV app are fine.
+        root.addView(label("وضع سريع (MJPEG)", 16f, Color.WHITE))
+        fastLine = label("مش شغال", 11f, Color.parseColor("#9FB3C8"))
+        root.addView(fastLine)
+        root.addView(buttonRow("شغّل الوضع السريع" to { startFast() }, "إيقاف" to { stopFast() }, "PIN جديد" to { rotateFastPin() }))
+        root.addView(label(
+            "الوضع السريع مش محتاج ربط: بيقرا صورة الشاشة من تطبيق التلفزيون على المنفذ 47812. " +
+                "الـ PIN مجرد رمز للجلسة مش حماية حقيقية، وأي حد على نفس الشبكة يقدر يقراه. " +
+                "محتاج تطبيق التلفزيون يكون مفتوح، ومحتاج توافق على نافذة التصوير على التلفزيون مرة كل جلسة.",
+            11f,
+            Color.parseColor("#607080")
+        ))
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         grid.addView(row(listOf("" to {}, "▲" to { key(Keys.DPAD_UP) }, "" to {})))
@@ -526,10 +554,130 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     // endregion
 
+    // region fast mode (MJPEG)
+
+    /**
+     * Asks the TV app over the control port to start the fast mode, waits for it to come
+     * up (the TV shows the system capture dialog first), then reads the stream here.
+     */
+    private fun startFast() {
+        val host = prefs.host.ifBlank { hostField.text.toString().trim() }
+        if (host.isEmpty()) {
+            setStatus("اكتب IP التلفزيون")
+            return
+        }
+        if (!requireLan(host)) return
+        stopStream()
+        stopFast()
+        fastLine.text = "بنسأل التلفزيون عن الوضع السريع ..."
+        Thread {
+            val first = try {
+                ControlLink.request(host, Wire.C_MJPEG_START)
+            } catch (t: Throwable) {
+                null
+            }
+            if (first == null) {
+                main.post {
+                    fastLine.text = "تطبيق التلفزيون مش شغال (مفيش رد على 47811). " +
+                        "افتحه من «افتح تطبيق التلفزيون» لو مربوط، أو من إعدادات التلفزيون."
+                }
+                try { if (atv.ready) atv.openLink(Wire.APP_LINK_MJPEG) } catch (_: Throwable) {}
+                return@Thread
+            }
+            var json = try { JSONObject(first.body) } catch (t: Throwable) { null }
+            if (json == null) {
+                main.post { fastLine.text = "رد التلفزيون مش مفهوم" }
+                return@Thread
+            }
+            var runningNow = json.optBoolean("running")
+            var tries = 0
+            while (!runningNow && tries < 20) {
+                if (json?.optBoolean("consent") == true) {
+                    main.post { fastLine.text = "اقبل نافذة التصوير على شاشة التلفزيون بالريموت" }
+                }
+                try { Thread.sleep(1000) } catch (t: InterruptedException) { break }
+                val next = try { ControlLink.request(host, Wire.C_MJPEG_STATUS) } catch (t: Throwable) { null } ?: break
+                json = try { JSONObject(next.body) } catch (t: Throwable) { null } ?: break
+                runningNow = json.optBoolean("running")
+                tries++
+            }
+            val pin = json?.optString("pin", "") ?: ""
+            if (!runningNow) {
+                val reason = (json?.optString("error") ?: "").ifBlank { "لسه مستني الموافقة على التلفزيون — دوس تاني بعد ما تقبل" }
+                main.post { fastLine.text = reason }
+                return@Thread
+            }
+            if (pin.length != 4) {
+                main.post { fastLine.text = "التلفزيون مش باعت PIN" }
+                return@Thread
+            }
+            prefs.mjpegPin = pin
+            main.post { connectFast(host, pin) }
+        }.start()
+    }
+
+    private fun connectFast(host: String, pin: String) {
+        val client = MjpegClient(host, pin, prefs.mjpegQuality, prefs.mjpegFps, object : MjpegClient.Listener {
+            override fun onFrame(bitmap: Bitmap) {
+                main.post { imageView.setImageBitmap(bitmap) }
+            }
+
+            override fun onState(text: String) {
+                main.post { fastLine.text = text }
+            }
+
+            override fun onStats(text: String) {
+                main.post { stats.text = text }
+            }
+        })
+        mjpeg = client
+        surfaceView.visibility = View.GONE
+        imageView.visibility = View.VISIBLE
+        fastLine.text = "الوضع السريع: $host · PIN $pin · ${prefs.mjpegQuality}% · ${prefs.mjpegFps} fps"
+        client.start()
+    }
+
+    private fun stopFast() {
+        mjpeg?.stop()
+        mjpeg = null
+        try {
+            if (this::imageView.isInitialized) {
+                imageView.visibility = View.GONE
+                imageView.setImageDrawable(null)
+            }
+            if (this::surfaceView.isInitialized) surfaceView.visibility = View.VISIBLE
+        } catch (_: Throwable) {}
+    }
+
+    private fun rotateFastPin() {
+        val host = prefs.host.ifBlank { hostField.text.toString().trim() }
+        if (host.isEmpty()) {
+            setStatus("اكتب IP التلفزيون")
+            return
+        }
+        Thread {
+            val reply = try { ControlLink.request(host, Wire.C_MJPEG_ROTATE) } catch (t: Throwable) { null }
+            val pin = reply?.let {
+                try { JSONObject(it.body).optString("pin", "") } catch (t: Throwable) { "" }
+            } ?: ""
+            main.post {
+                if (pin.length == 4) {
+                    prefs.mjpegPin = pin
+                    fastLine.text = "PIN جديد: $pin — اقفل الوضع السريع وشغله تاني"
+                } else {
+                    fastLine.text = "مش قادر أغير الـ PIN (تطبيق التلفزيون مش شغال؟)"
+                }
+            }
+        }.start()
+    }
+
+    // endregion
+
     // region streaming
 
     private fun startStream() {
         if (stream != null) return
+        stopFast()
         val host = prefs.host.ifBlank { hostField.text.toString().trim() }
         if (host.isEmpty()) {
             setStatus("اكتب IP التلفزيون")
@@ -668,6 +816,7 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     override fun onDestroy() {
         stopStream()
+        stopFast()
         try { atv.close() } catch (_: Throwable) {}
         super.onDestroy()
     }

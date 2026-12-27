@@ -35,6 +35,19 @@ class Prefs(context: Context) {
         get() = store.getBoolean("audio", true)
         set(value) = store.edit().putBoolean("audio", value).apply()
 
+    /** Fast mode (MJPEG): last PIN the TV gave us, JPEG quality and frame cap. */
+    var mjpegPin: String
+        get() = store.getString("mjpeg_pin", "") ?: ""
+        set(value) = store.edit().putString("mjpeg_pin", value).apply()
+
+    var mjpegQuality: Int
+        get() = store.getInt("mjpeg_quality", 55)
+        set(value) = store.edit().putInt("mjpeg_quality", value).apply()
+
+    var mjpegFps: Int
+        get() = store.getInt("mjpeg_fps", 10)
+        set(value) = store.edit().putInt("mjpeg_fps", value).apply()
+
     var tvVoice: Boolean
         get() = store.getBoolean("tv_voice", true)
         set(value) = store.edit().putBoolean("tv_voice", value).apply()

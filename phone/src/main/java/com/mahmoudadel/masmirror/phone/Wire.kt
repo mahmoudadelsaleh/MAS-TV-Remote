@@ -4,6 +4,8 @@ package com.mahmoudadel.masmirror.phone
 object Wire {
     const val VIDEO_PORT = 47810
     const val CONTROL_PORT = 47811
+    /** Fast mode: the TV app serves MJPEG on its own port, no pairing involved. */
+    const val MJPEG_PORT = 47812
     const val SERVICE_TYPE = "_masmirror._tcp."
 
     const val T_VIDEO_CSD = 1
@@ -24,6 +26,10 @@ object Wire {
     const val C_OPEN_OVERLAY_SETTINGS = 25
     const val C_OPEN_APP_INFO = 26
     const val C_CRASH_LOG = 27
+    const val C_MJPEG_START = 28
+    const val C_MJPEG_STATUS = 29
+    const val C_MJPEG_STOP = 30
+    const val C_MJPEG_ROTATE = 31
 
     const val INSTALL_OK = 0
     const val INSTALL_CONFIRM_ON_TV = 1
@@ -32,6 +38,7 @@ object Wire {
 
     const val APP_LINK_START = "masmirror://start"
     const val APP_LINK_UPDATE = "masmirror://update"
+    const val APP_LINK_MJPEG = "masmirror://mjpeg"
     fun settingsLink(screen: String) = "masmirror://settings?screen=$screen"
 }
 
