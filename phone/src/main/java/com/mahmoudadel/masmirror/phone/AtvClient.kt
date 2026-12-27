@@ -362,6 +362,25 @@ class AtvClient(private val ctx: Context) {
 
 object AtvHub {
     @Volatile private var c: AtvClient? = null
-    fun get(ctx: Context): AtvClient =
-        c ?: synchronized(this) { c ?: AtvClient(ctx.applicationContext).also { c = it } }
+
+    /** Why the last creation attempt failed, so the UI can say it instead of "not ready". */
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    fun get(ctx: Context): AtvClient {
+        c?.let { return it }
+        synchronized(this) {
+            c?.let { return it }
+            return try {
+                AtvClient(ctx.applicationContext).also {
+                    c = it
+                    lastError = null
+                }
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message ?: "بدون تفاصيل"}"
+                throw t
+            }
+        }
+    }
 }

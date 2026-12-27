@@ -42,7 +42,9 @@ class MainActivity : Activity(), StreamClient.Listener {
     private lateinit var hostField: EditText
     private lateinit var surfaceView: SurfaceView
 
-    private lateinit var atv: AtvClient
+    /** Always the one singleton from AtvHub; created on first use, never a field that can be unset. */
+    private val atv: AtvClient
+        get() = AtvHub.get(this)
     private var stream: StreamClient? = null
 
     private val main = Handler(Looper.getMainLooper())
@@ -319,12 +321,13 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     // region pairing
 
-    private fun atvOrNull(): AtvClient? {
-        if (!this::atv.isInitialized) {
-            setStatus("الريموت لسه مش جاهز، استنى ثانية وجرب تاني")
-            return null
-        }
-        return atv
+    private fun atvOrNull(): AtvClient? = try {
+        atv
+    } catch (t: Throwable) {
+        val reason = AtvHub.lastError ?: "${t.javaClass.simpleName}: ${t.message}"
+        setStatus("تعذر تجهيز الريموت: $reason")
+        main.post { showPairingTrace() }
+        null
     }
 
     /** Shows the phone's own address next to the TV's and says when they cannot meet. */
@@ -486,7 +489,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     // region remote commands
 
     private fun key(code: Int) {
-        if (!this::atv.isInitialized || !atv.ready) {
+        if (!atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -494,7 +497,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     }
 
     private fun launchTvApp() {
-        if (!this::atv.isInitialized || !atv.ready) {
+        if (!atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -503,7 +506,7 @@ class MainActivity : Activity(), StreamClient.Listener {
     }
 
     private fun tvSettings() {
-        if (!this::atv.isInitialized || !atv.ready) {
+        if (!atv.ready) {
             setStatus("الريموت مش متصل")
             return
         }
@@ -665,7 +668,7 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     override fun onDestroy() {
         stopStream()
-        if (this::atv.isInitialized) atv.close()
+        try { atv.close() } catch (_: Throwable) {}
         super.onDestroy()
     }
 
