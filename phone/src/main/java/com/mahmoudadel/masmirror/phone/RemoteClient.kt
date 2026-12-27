@@ -246,7 +246,7 @@ class RemoteClient(
     }
 
     companion object {
-        const val PORT = 6467
+        const val PORT = 6466
         private const val VOICE_CHUNK = 20 * 1024
         private const val VOICE_MIN_CHUNK = 8 * 1024
     }

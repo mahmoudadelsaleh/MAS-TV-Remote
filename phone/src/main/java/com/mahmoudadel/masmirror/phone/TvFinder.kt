@@ -104,7 +104,7 @@ class TvFinder(private val context: Context) {
                     if (stopped) return@execute
                     val port = probe(host)
                     if (port > 0 && !stopped) {
-                        main.post { listener.onFound(Found(host, port, if (port == PAIR_PORT) "LAN scan (6466)" else "LAN scan (6467)")) }
+                        main.post { listener.onFound(Found(host, port, if (port == PAIR_PORT) "LAN scan (6467)" else "LAN scan (6466)")) }
                     }
                     val progress = done.incrementAndGet()
                     if (progress % 16 == 0) main.post { listener.onProgress(progress, total) }
@@ -117,7 +117,7 @@ class TvFinder(private val context: Context) {
     }
 
     private fun probe(host: String): Int {
-        for (port in intArrayOf(REMOTE_PORT, PAIR_PORT)) {
+        for (port in intArrayOf(PAIR_PORT, REMOTE_PORT)) {
             try {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(host, port), TIMEOUT_MS)
@@ -149,8 +149,8 @@ class TvFinder(private val context: Context) {
     // endregion
 
     companion object {
-        const val PAIR_PORT = 6466
-        const val REMOTE_PORT = 6467
+        const val PAIR_PORT = 6467
+        const val REMOTE_PORT = 6466
         private const val MDNS_REMOTE = "_androidtvremote2._tcp."
         private const val MDNS_MIRROR = Wire.SERVICE_TYPE
         private const val TIMEOUT_MS = 300

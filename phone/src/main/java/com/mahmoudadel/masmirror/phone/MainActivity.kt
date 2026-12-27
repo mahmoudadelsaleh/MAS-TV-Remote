@@ -221,6 +221,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
         })
         extraRow.addView(button("إعدادات التلفزيون") { tvSettings() })
         extraRow.addView(button("سجل أعطال التلفزيون") { fetchTvCrashLog() })
+        extraRow.addView(button("تفاصيل الربط") { showPairingTrace() })
         root.addView(extraRow)
 
         root.addView(label(
@@ -274,6 +275,21 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     private fun setStatus(text: String) {
         main.post { status.text = text }
+    }
+
+    /** The step-by-step pairing log with the TV's raw answers, in hex. */
+    private fun showPairingTrace() {
+        val text = PairingTrace.text().ifBlank { "لسه مفيش محاولة ربط في الجلسة دي." }
+        AlertDialog.Builder(this)
+            .setTitle("تفاصيل الربط")
+            .setMessage(text.take(8000))
+            .setPositiveButton("تمام", null)
+            .setNeutralButton("انسخ") { _, _ ->
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("pairing", text))
+                Toast.makeText(this, "اتنسخ", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun showLastCrash() {
@@ -389,7 +405,10 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
                     connectRemote()
                 } catch (t: PairingException) {
                     setStatus(t.message)
-                    main.post { Toast.makeText(this, t.message, Toast.LENGTH_LONG).show() }
+                    main.post {
+                        Toast.makeText(this, t.message, Toast.LENGTH_LONG).show()
+                        showPairingTrace()
+                    }
                 } catch (t: Throwable) {
                     setStatus("فشل الربط: ${t.javaClass.simpleName} ${t.message}")
                 }
