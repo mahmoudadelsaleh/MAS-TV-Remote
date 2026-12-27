@@ -1,0 +1,49 @@
+name: Build APKs
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The runner image already ships the Android SDK; pointing Gradle at it is enough.
+      # (android-actions/setup-android currently fails on these images.)
+      - name: Point Gradle at the preinstalled Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ls "$ANDROID_HOME/platforms" | tail -3
+
+      - name: Build both APKs
+        run: |
+          chmod +x gradlew
+          ./gradlew :tv:assembleDebug :phone:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload TV APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: masmirror-tv
+          path: tv/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: masmirror-phone
+          path: phone/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

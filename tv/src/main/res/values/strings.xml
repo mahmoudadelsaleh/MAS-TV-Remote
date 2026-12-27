@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mas Mirror TV</string>
+    <string name="notif_channel">Mas Mirror</string>
+    <string name="notif_running">بيتم بث شاشة التلفزيون</string>
+    <string name="notif_update">تجهيز تحديث تطبيق التلفزيون</string>
+</resources>
