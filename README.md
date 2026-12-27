@@ -42,6 +42,19 @@ Both protocols are protobuf over a varint length prefix. The encoder is H.264 wi
 - Hidden TV app: no launcher icon, no entry in the TV app list. Settings pages are reachable
   only from the phone (`masmirror://settings?screen=overlay|install|appinfo`).
 
+## 0.1.1 fixes
+
+- The TV activity no longer uses `noHistory`, which was finishing it while the screen-capture
+  consent dialog was open and losing the result, so capture could silently never start.
+- A bad or empty launch intent can no longer take the TV process down; the activity logs it
+  and closes quietly.
+- A failure while starting capture is caught and reported instead of crashing the service.
+- Both apps keep the last uncaught stack trace in `filesDir/last-crash.txt`. The phone shows
+  it on the next open with a clear button; the TV has no screen, so the phone reads the TV's
+  log through the control port with "سجل أعطال التلفزيون".
+- The phone's startup is wrapped: if anything fails before the first frame, it shows the
+  trace on screen instead of closing.
+
 ## What needs the real hardware to confirm
 
 - The pairing handshake and the remote handshake against the actual TV model.

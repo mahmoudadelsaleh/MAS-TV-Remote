@@ -53,12 +53,84 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = Prefs(this)
-        keyPair = Certs.loadOrCreateKeyPair(File(filesDir, "certs").apply { mkdirs() })
-        certificate = Certs.certificateFor(keyPair!!)
-        setContentView(buildUi())
-        hostField.setText(prefs.host)
-        setStatus(if (prefs.paired) "مربوط مع ${prefs.tvName.ifBlank { "التلفزيون" }}" else "مش مربوط لسه")
+        // The very first frame is a plain static screen. No storage, no crypto, no
+        // network, no dialog: anything that can throw runs after this frame is up.
+        setContentView(welcome())
+        main.post { startRealUi() }
+    }
+
+    private fun welcome(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#0E1216"))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        root.addView(TextView(this).apply {
+            text = "Mas Mirror"
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        })
+        root.addView(TextView(this).apply {
+            text = "جاري التحضير ..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#9FB3C8"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, 0)
+        })
+        return root
+    }
+
+    /** Everything else, after the first frame, and never allowed to kill the app. */
+    private fun startRealUi() {
+        try {
+            prefs = Prefs(this)
+            setContentView(buildUi())
+            hostField.setText(prefs.host)
+            setStatus(if (prefs.paired) "مربوط مع ${prefs.tvName.ifBlank { "التلفزيون" }}" else "مش مربوط لسه")
+            main.post { showLastCrash() }
+        } catch (t: Throwable) {
+            showTrace(t)
+        }
+    }
+
+    private fun showTrace(t: Throwable) {
+        val trace = android.util.Log.getStackTraceString(t)
+        try { CrashLog.write(this, trace) } catch (_: Throwable) {}
+        try {
+            setContentView(TextView(this).apply {
+                text = "حصلت مشكلة والتطبيق مش قادر يكمل:\n\n$trace"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#0E1216"))
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                setTextIsSelectable(true)
+            })
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Key pair and certificate are made on first use, never on the startup path. */
+    private fun ensureKeys(onReady: () -> Unit) {
+        if (keyPair != null && certificate != null) {
+            onReady()
+            return
+        }
+        setStatus("بجهز مفاتيح الربط ...")
+        Thread {
+            try {
+                val pair = Certs.loadOrCreateKeyPair(File(filesDir, "certs").apply { mkdirs() })
+                val cert = Certs.certificateFor(pair)
+                main.post {
+                    keyPair = pair
+                    certificate = cert
+                    onReady()
+                }
+            } catch (t: Throwable) {
+                main.post { setStatus("تعذر تجهيز مفاتيح الربط: ${t.message}") }
+            }
+        }.start()
     }
 
     // region UI
@@ -143,6 +215,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             startActivity(Intent(this, UpdateActivity::class.java))
         })
         extraRow.addView(button("إعدادات التلفزيون") { tvSettings() })
+        extraRow.addView(button("سجل أعطال التلفزيون") { fetchTvCrashLog() })
         root.addView(extraRow)
 
         root.addView(label(
@@ -198,6 +271,66 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
         main.post { status.text = text }
     }
 
+    private fun showLastCrash() {
+        val text = CrashLog.read(this) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("آخر عطل في التطبيق")
+            .setMessage(text.take(4000))
+            .setPositiveButton("امسح") { _, _ -> CrashLog.clear(this) }
+            .setNegativeButton("سيبها", null)
+            .show()
+    }
+
+    private fun fetchTvCrashLog() {
+        val host = prefs.host.ifBlank { hostField.text.toString().trim() }
+        if (host.isEmpty()) {
+            setStatus("اكتب IP التلفزيون")
+            return
+        }
+        Thread {
+            val text = try {
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress(host, Wire.CONTROL_PORT), 5000)
+                    socket.soTimeout = 5000
+                    val out = socket.getOutputStream()
+                    out.write(Wire.C_CRASH_LOG)
+                    out.write(byteArrayOf(0, 0, 0, 0))
+                    out.flush()
+                    val input = socket.getInputStream()
+                    val type = input.read()
+                    val header = ByteArray(4)
+                    var read = 0
+                    while (read < 4) {
+                        val n = input.read(header, read, 4 - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                    if (type < 0) "none" else {
+                        val length = ((header[0].toInt() and 0xFF) shl 24) or ((header[1].toInt() and 0xFF) shl 16) or
+                            ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF)
+                        val body = ByteArray(length.coerceAtLeast(0))
+                        var got = 0
+                        while (got < body.size) {
+                            val n = input.read(body, got, body.size - got)
+                            if (n < 0) break
+                            got += n
+                        }
+                        String(body, Charsets.UTF_8)
+                    }
+                }
+            } catch (t: Throwable) {
+                "مش قادر أجيب السجل: ${t.message}"
+            }
+            main.post {
+                AlertDialog.Builder(this)
+                    .setTitle("سجل أعطال التلفزيون")
+                    .setMessage(text.take(4000))
+                    .setPositiveButton("تمام", null)
+                    .show()
+            }
+        }.start()
+    }
+
     // endregion
 
     // region pairing
@@ -223,20 +356,28 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     private fun pair(host: String, code: String) {
         setStatus("جاري الربط مع $host ...")
-        Thread {
-            try {
-                val result = PairingClient(host, keyPair!!, certificate!!, "Mas Mirror").pair(code) { line ->
-                    setStatus(line)
-                }
-                prefs.host = host
-                prefs.savePin(result.serverPublicKey)
-                prefs.paired = true
-                setStatus("تم الربط مع $host")
-                connectRemote()
-            } catch (t: Throwable) {
-                setStatus("فشل الربط: ${t.message}")
+        ensureKeys {
+            val pair = keyPair
+            val cert = certificate
+            if (pair == null || cert == null) {
+                setStatus("مش قادر أجهز مفاتيح الربط")
+                return@ensureKeys
             }
-        }.start()
+            Thread {
+                try {
+                    val result = PairingClient(host, pair, cert, "Mas Mirror").pair(code) { line ->
+                        setStatus(line)
+                    }
+                    prefs.host = host
+                    prefs.savePin(result.serverPublicKey)
+                    prefs.paired = true
+                    setStatus("تم الربط مع $host")
+                    connectRemote()
+                } catch (t: Throwable) {
+                    setStatus("فشل الربط: ${t.message}")
+                }
+            }.start()
+        }
     }
 
     private fun connectRemote() {
@@ -245,16 +386,24 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             setStatus("محتاج تربط مع التلفزيون الأول")
             return
         }
-        remote?.close()
-        val client = RemoteClient(prefs.host, keyPair!!, certificate!!, pin, this)
-        remote = client
-        Thread {
-            try {
-                client.connect()
-            } catch (t: Throwable) {
-                setStatus("مش قادر أتصل بالتلفزيون: ${t.message}")
+        ensureKeys {
+            val pair = keyPair
+            val cert = certificate
+            if (pair == null || cert == null) {
+                setStatus("مش قادر أجهز مفاتيح الربط")
+                return@ensureKeys
             }
-        }.start()
+            remote?.close()
+            val client = RemoteClient(prefs.host, pair, cert, pin, this)
+            remote = client
+            Thread {
+                try {
+                    client.connect()
+                } catch (t: Throwable) {
+                    setStatus("مش قادر أتصل بالتلفزيون: ${t.message}")
+                }
+            }.start()
+        }
     }
 
     private fun discover() {
@@ -515,7 +664,11 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onResume() {
         super.onResume()
-        if (prefs.paired && remote?.isReady != true) connectRemote()
+        try {
+            if (prefs.paired && remote?.isReady != true) connectRemote()
+        } catch (t: Throwable) {
+            setStatus("تعذر الاتصال: ${t.message}")
+        }
     }
 
     override fun onDestroy() {
