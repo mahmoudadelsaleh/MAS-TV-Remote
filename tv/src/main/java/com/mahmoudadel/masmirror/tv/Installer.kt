@@ -25,7 +25,11 @@ object InstallState {
         put("message", message)
         put("stage", stage)
         put("session", sessionId)
+        put("allowed", allowed)
     }
+
+    /** Whether this app may install packages; the phone shows this in plain Arabic. */
+    @Volatile var allowed: Boolean = true
 }
 
 /**
@@ -209,7 +213,9 @@ class ControlServer(private val context: Context, private val port: Int) {
                 return
             }
             val pm = context.packageManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pm.canRequestPackageInstalls()) {
+            val mayInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O || pm.canRequestPackageInstalls()
+            InstallState.allowed = mayInstall
+            if (!mayInstall) {
                 InstallState.code = Wire.INSTALL_NEEDS_PERMISSION
                 InstallState.message = "لازم تسمح للتطبيق بالتثبيت من الإعدادات"
                 InstallState.stage = "needs_permission"

@@ -46,7 +46,10 @@ class MainActivity : Activity(), StreamClient.Listener {
     private lateinit var surfaceView: SurfaceView
     private lateinit var imageView: ImageView
     private lateinit var fastLine: TextView
+    private lateinit var audioLine: TextView
     private var mjpeg: MjpegClient? = null
+    private var audio: AudioLink? = null
+    private var mic: MicLoop? = null
 
     /** Always the one singleton from AtvHub; created on first use, never a field that can be unset. */
     private val atv: AtvClient
@@ -179,7 +182,10 @@ class MainActivity : Activity(), StreamClient.Listener {
         root.addView(label("وضع سريع (MJPEG)", 16f, Color.WHITE))
         fastLine = label("مش شغال", 11f, Color.parseColor("#9FB3C8"))
         root.addView(fastLine)
+        audioLine = label("الصوت: لسه", 11f, Color.parseColor("#9FB3C8"))
+        root.addView(audioLine)
         root.addView(buttonRow("شغّل الوضع السريع" to { startFast() }, "إيقاف" to { stopFast() }, "PIN جديد" to { rotateFastPin() }))
+        root.addView(buttonRow("صوت من ميكروفون الموبايل" to { toggleMic() }))
         root.addView(label(
             "الوضع السريع مش محتاج ربط: بيقرا صورة الشاشة من تطبيق التلفزيون على المنفذ 47812. " +
                 "الـ PIN مجرد رمز للجلسة مش حماية حقيقية، وأي حد على نفس الشبكة يقدر يقراه. " +
@@ -608,6 +614,15 @@ class MainActivity : Activity(), StreamClient.Listener {
                 runningNow = json.optBoolean("running")
                 tries++
             }
+            val audioOk = json?.optBoolean("audio") ?: false
+            val audioError = json?.optString("audioError") ?: ""
+            main.post {
+                audioLine.text = when {
+                    audioOk -> "الصوت شغال"
+                    audioError.isNotBlank() -> "مفيش صوت: $audioError"
+                    else -> "مفيش صوت"
+                }
+            }
             val pin = json?.optString("pin", "") ?: ""
             if (!runningNow) {
                 val reason = (json?.optString("error") ?: "").ifBlank { "لسه مستني الموافقة على التلفزيون — دوس تاني بعد ما تقبل" }
@@ -638,15 +653,60 @@ class MainActivity : Activity(), StreamClient.Listener {
             }
         })
         mjpeg = client
+        startAudioLink(host)
         surfaceView.visibility = View.GONE
         imageView.visibility = View.VISIBLE
         fastLine.text = "الوضع السريع: $host · PIN $pin · ${prefs.mjpegQuality}% · ${prefs.mjpegFps} fps"
         client.start()
     }
 
+    /** Sound on its own connection, lined up against the picture's clock. */
+    private fun startAudioLink(host: String) {
+        audio?.stop()
+        val link = AudioLink(host, object : AudioLink.Listener {
+            override fun onState(text: String) {
+                main.post { audioLine.text = text }
+            }
+
+            override fun onActive(active: Boolean) {
+                main.post {
+                    audioLine.text = if (active) "الصوت شغال" else "مفيش صوت"
+                }
+            }
+        })
+        audio = link
+        link.start()
+    }
+
+    /** Fallback when the TV refuses playback capture: the phone's mic hears the TV. */
+    private fun toggleMic() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 43)
+            return
+        }
+        val current = mic
+        if (current != null) {
+            current.stop()
+            mic = null
+            audioLine.text = "ميكروفون الموبايل وقف"
+            return
+        }
+        val loop = MicLoop()
+        if (loop.start()) {
+            mic = loop
+            audioLine.text = "بنسجل صوت التلفزيون بميكروفون الموبايل (جودة أقل)"
+        } else {
+            audioLine.text = "مش قادر أستخدم ميكروفون الموبايل"
+        }
+    }
+
     private fun stopFast() {
         mjpeg?.stop()
         mjpeg = null
+        audio?.stop()
+        audio = null
+        mic?.stop()
+        mic = null
         try {
             if (this::imageView.isInitialized) {
                 imageView.visibility = View.GONE

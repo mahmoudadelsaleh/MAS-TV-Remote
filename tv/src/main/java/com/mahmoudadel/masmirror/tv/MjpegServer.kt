@@ -78,6 +78,8 @@ object MjpegHub {
     @Volatile var skippedFrames = 0L
     @Volatile var lastError = ""
     @Volatile var lastFrameAt = 0L
+    @Volatile var audioActive = false
+    @Volatile var audioError = ""
 
     fun register(client: Client): Boolean {
         if (clients.size >= MAX_CLIENTS) return false
@@ -127,6 +129,8 @@ object MjpegHub {
         put("frames", encodedFrames)
         put("skipped", skippedFrames)
         put("error", lastError)
+        put("audio", audioActive)
+        put("audioError", audioError)
         put("consent", consent)
     }
 }

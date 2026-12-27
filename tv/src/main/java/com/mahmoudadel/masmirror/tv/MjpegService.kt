@@ -40,6 +40,8 @@ class MjpegService : Service() {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var server: MjpegServer? = null
+    private var audioServer: AudioServer? = null
+    private var audio: AudioCapture? = null
 
     private var bitmap: Bitmap? = null
     private var pixels: ByteArray? = null
@@ -163,10 +165,55 @@ class MjpegService : Service() {
             return
         }
         server = http
+        startAudio(captured)
         ControlHub.ensureStarted(this)
         running = true
         MjpegHub.running = true
         Log.i(TAG, "fast mode running at ${MjpegHub.width}x${MjpegHub.height} on ${Wire.MJPEG_PORT}")
+    }
+
+    /**
+     * Sound where Android allows it. Playback capture only reaches apps that permit it:
+     * most DRM players do not, so a refusal here is a normal outcome that the phone shows.
+     */
+    private fun startAudio(captured: MediaProjection) {
+        AudioHub.error = ""
+        val socketServer = AudioServer(Wire.AUDIO_PORT)
+        if (!socketServer.start()) {
+            MjpegHub.audioActive = false
+            MjpegHub.audioError = AudioHub.error
+            return
+        }
+        audioServer = socketServer
+        val capture = AudioCapture(captured, object : AudioCapture.Sink {
+            override fun onAudioCsd(csd: ByteArray) {
+                AudioHub.publishCsd(csd)
+                AudioHub.running = true
+                MjpegHub.audioActive = true
+                MjpegHub.audioError = ""
+            }
+
+            override fun onAudioFrame(data: ByteArray) {
+                AudioHub.publishFrame(data, System.nanoTime())
+            }
+        })
+        if (!capture.start()) {
+            AudioHub.error = "التلفزيون مش مسموح له يسجل صوت التطبيقات"
+            MjpegHub.audioActive = false
+            MjpegHub.audioError = AudioHub.error
+            return
+        }
+        audio = capture
+        AudioHub.running = true
+    }
+
+    private fun stopAudio() {
+        audio?.stop()
+        audio = null
+        audioServer?.stop()
+        audioServer = null
+        AudioHub.reset()
+        MjpegHub.audioActive = false
     }
 
     private fun onImage(source: ImageReader) {
@@ -235,6 +282,7 @@ class MjpegService : Service() {
         reader = null
         server?.stop()
         server = null
+        stopAudio()
         try { projection?.stop() } catch (_: Throwable) {}
         projection = null
         handler = null
@@ -262,6 +310,7 @@ class MjpegService : Service() {
         try { display?.release() } catch (_: Throwable) {}
         try { reader?.close() } catch (_: Throwable) {}
         server?.stop()
+        stopAudio()
         thread?.quitSafely()
         super.onDestroy()
     }

@@ -123,29 +123,40 @@ class UpdateActivity : Activity() {
             progress.text = "لازم تربط مع التلفزيون الأول"
             return
         }
-        progress.text = "جاري الرفع ..."
+        progress.text = "بنجهز الملف ..."
         Thread {
             try {
+                // The picker often reports no size at all for a content URI, and the TV only
+                // installs when the byte count it was promised actually arrives. Copy the file
+                // first and measure the real bytes.
+                val staged = java.io.File(cacheDir, "tv-update.apk")
+                if (staged.exists()) staged.delete()
+                val opened = contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("مش قادر أقرأ الملف")
+                opened.use { input -> staged.outputStream().use { output -> input.copyTo(output) } }
+                val size = staged.length()
+                if (size <= 0) throw IllegalStateException("الملف فاضي أو مش مقروء")
+                apkSize = size
+                post("الملف ${size / 1024} KB — بنرفع ...")
+
                 Socket().use { socket ->
                     socket.tcpNoDelay = true
                     socket.connect(InetSocketAddress(host, Wire.CONTROL_PORT), 6000)
                     socket.soTimeout = 8000
                     val out = socket.getOutputStream()
                     val input = socket.getInputStream()
-                    send(out, Wire.C_APK_BEGIN, """{"size":$apkSize,"name":"$apkName"}""".toByteArray())
+                    val begin = JSONObject().put("size", size).put("name", apkName)
+                    send(out, Wire.C_APK_BEGIN, begin.toString().toByteArray())
                     readStatus(input)
-                    val stream: InputStream = contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("مش قادر أقرأ الملف")
-                    stream.use {
+                    staged.inputStream().use { stream ->
                         val buffer = ByteArray(64 * 1024)
                         var sent = 0L
                         while (true) {
-                            val read = it.read(buffer)
+                            val read = stream.read(buffer)
                             if (read <= 0) break
                             send(out, Wire.C_APK_CHUNK, buffer.copyOf(read))
                             sent += read
-                            val percent = if (apkSize > 0) (sent * 100 / apkSize).toInt() else 0
-                            post("الرفع $percent%")
+                            post("الرفع ${sent * 100 / size}%")
                         }
                     }
                     var last = readStatus(input)
@@ -157,23 +168,26 @@ class UpdateActivity : Activity() {
                         val stage = last?.optString("stage") ?: ""
                         val message = last?.optString("message") ?: ""
                         val code = last?.optInt("code", -1) ?: -1
-                        post(describe(stage, message, code))
+                        val allowed = last?.optBoolean("allowed", true) ?: true
+                        post(describe(stage, message, code, allowed))
                         if (code == Wire.INSTALL_OK || code == Wire.INSTALL_FAILED || code == Wire.INSTALL_NEEDS_PERMISSION) break
                         attempts++
                     }
                 }
+                staged.delete()
             } catch (t: Throwable) {
                 post("فشل: ${t.message}")
             }
         }.start()
     }
 
-    private fun describe(stage: String, message: String, code: Int): String = when (code) {
-        Wire.INSTALL_OK -> "تم التثبيت على التلفزيون"
-        Wire.INSTALL_NEEDS_PERMISSION -> "التلفزيون رافض التثبيت: $message"
-        Wire.INSTALL_FAILED -> "فشل التثبيت: $message"
-        Wire.INSTALL_CONFIRM_ON_TV -> if (stage == "uploading") "جاري الرفع" else "أكد التثبيت على شاشة التلفزيون، واستخدم أزرار الريموت"
-        else -> "الحالة: $stage $message"
+    private fun describe(stage: String, message: String, code: Int, allowed: Boolean = true): String = when {
+        !allowed -> "التلفزيون مش مسموح له يثبت تطبيقات. دوس «صلاحيات التثبيت» واسمح لـ Mas Mirror TV، وبعدين ابعت تاني."
+        code == Wire.INSTALL_OK -> "تم التثبيت على التلفزيون"
+        code == Wire.INSTALL_NEEDS_PERMISSION -> "التلفزيون رافض التثبيت: $message"
+        code == Wire.INSTALL_FAILED -> "فشل التثبيت: $message"
+        stage == "uploading" -> "جاري الرفع"
+        else -> "أكد التثبيت على شاشة التلفزيون، واستخدم أزرار الريموت"
     }
 
     private fun readStatus(input: InputStream): JSONObject? {

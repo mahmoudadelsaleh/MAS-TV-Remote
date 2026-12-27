@@ -108,6 +108,9 @@ class MjpegClient(
                     if (header.isEmpty()) break
                     if (header.startsWith("Content-Length", true)) {
                         length = header.substringAfter(':').trim().toIntOrNull() ?: -1
+                    } else if (header.startsWith("X-Ts", true)) {
+                        // The TV's own timestamp: the phone lines the sound up against it.
+                        header.substringAfter(':').trim().toLongOrNull()?.let { AvClock.onVideoFrame(it) }
                     }
                 }
                 if (length <= 0 || length > 8 * 1024 * 1024) {

@@ -6,6 +6,8 @@ object Wire {
     const val CONTROL_PORT = 47811
     /** Fast mode: the TV app serves MJPEG on its own port, no pairing involved. */
     const val MJPEG_PORT = 47812
+    /** Fast mode audio: the AAC stream on its own connection. */
+    const val AUDIO_PORT = 47813
     const val SERVICE_TYPE = "_masmirror._tcp."
 
     const val T_VIDEO_CSD = 1
