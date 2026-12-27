@@ -591,9 +591,16 @@ class MainActivity : Activity(), StreamClient.Listener {
             }
             var runningNow = json.optBoolean("running")
             var tries = 0
+            var nudged = false
             while (!runningNow && tries < 20) {
                 if (json?.optBoolean("consent") == true) {
                     main.post { fastLine.text = "اقبل نافذة التصوير على شاشة التلفزيون بالريموت" }
+                    // Android can block a background activity start; if the remote is
+                    // paired, ask for the app link too so the TV really shows the dialog.
+                    if (!nudged) {
+                        nudged = true
+                        try { if (atv.ready) atv.openLink(Wire.APP_LINK_MJPEG) } catch (_: Throwable) {}
+                    }
                 }
                 try { Thread.sleep(1000) } catch (t: InterruptedException) { break }
                 val next = try { ControlLink.request(host, Wire.C_MJPEG_STATUS) } catch (t: Throwable) { null } ?: break
