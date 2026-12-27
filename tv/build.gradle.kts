@@ -15,6 +15,23 @@ android {
         versionName = "0.1.11"
     }
 
+    // hidden = the shipping app, no launcher entry, opened only by the phone.
+    // diag   = the same code with a launcher entry and its own application id, so it can be
+    //          opened once by hand on the TV and never replaces the hidden app.
+    flavorDimensions += "mode"
+    productFlavors {
+        create("hidden") {
+            dimension = "mode"
+            isDefault = true
+        }
+        create("diag") {
+            dimension = "mode"
+            applicationIdSuffix = ".diag"
+            versionNameSuffix = "-diag"
+            resValue("string", "app_name", "Mas Mirror TV - تشخيص")
+        }
+    }
+
     val keystoreFile = rootProject.file(providers.gradleProperty("MAS_KEYSTORE_FILE").get())
     signingConfigs {
         create("shared") {
@@ -38,9 +55,14 @@ android {
     }
 
     applicationVariants.all {
+        val flavor = flavorName
         outputs.all {
             val out = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
-            out.outputFileName = "MasMirror-TV-${versionName}-${buildType.name}.apk"
+            out.outputFileName = if (flavor == "diag") {
+                "MasMirror-TV-diag-${versionName}-${buildType.name}.apk"
+            } else {
+                "MasMirror-TV-${versionName}-${buildType.name}.apk"
+            }
         }
     }
 

@@ -29,16 +29,23 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           ls "$ANDROID_HOME/platforms" | tail -3
 
-      - name: Build both APKs
+      - name: Build the APKs
         run: |
           chmod +x gradlew
-          ./gradlew :tv:assembleDebug :phone:assembleDebug --no-daemon --stacktrace
+          ./gradlew :tv:assembleHiddenDebug :tv:assembleDiagDebug :phone:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload TV APK
+      - name: Upload TV APK (hidden, shipping)
         uses: actions/upload-artifact@v4
         with:
           name: masmirror-tv
-          path: tv/build/outputs/apk/debug/*.apk
+          path: tv/build/outputs/apk/hidden/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload TV APK (diagnostic, with launcher entry)
+        uses: actions/upload-artifact@v4
+        with:
+          name: masmirror-tv-diag
+          path: tv/build/outputs/apk/diag/debug/*.apk
           if-no-files-found: error
 
       - name: Upload phone APK
