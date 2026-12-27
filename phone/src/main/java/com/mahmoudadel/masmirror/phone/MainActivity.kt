@@ -53,12 +53,26 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = Prefs(this)
-        keyPair = Certs.loadOrCreateKeyPair(File(filesDir, "certs").apply { mkdirs() })
-        certificate = Certs.certificateFor(keyPair!!)
-        setContentView(buildUi())
-        hostField.setText(prefs.host)
-        setStatus(if (prefs.paired) "مربوط مع ${prefs.tvName.ifBlank { "التلفزيون" }}" else "مش مربوط لسه")
+        try {
+            prefs = Prefs(this)
+            keyPair = Certs.loadOrCreateKeyPair(File(filesDir, "certs").apply { mkdirs() })
+            certificate = Certs.certificateFor(keyPair!!)
+            setContentView(buildUi())
+            hostField.setText(prefs.host)
+            setStatus(if (prefs.paired) "مربوط مع ${prefs.tvName.ifBlank { "التلفزيون" }}" else "مش مربوط لسه")
+            showLastCrash()
+        } catch (t: Throwable) {
+            val trace = android.util.Log.getStackTraceString(t)
+            try { CrashLog.write(this, trace) } catch (_: Throwable) {}
+            setContentView(TextView(this).apply {
+                text = "حصلت مشكلة والتطبيق مش قادر يبدأ:\n\n$trace"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.parseColor("#0E1216"))
+                setPadding(dp(16), dp(16), dp(16), dp(16))
+                setTextIsSelectable(true)
+            })
+        }
     }
 
     // region UI
@@ -143,6 +157,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
             startActivity(Intent(this, UpdateActivity::class.java))
         })
         extraRow.addView(button("إعدادات التلفزيون") { tvSettings() })
+        extraRow.addView(button("سجل أعطال التلفزيون") { fetchTvCrashLog() })
         root.addView(extraRow)
 
         root.addView(label(
@@ -196,6 +211,66 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     private fun setStatus(text: String) {
         main.post { status.text = text }
+    }
+
+    private fun showLastCrash() {
+        val text = CrashLog.read(this) ?: return
+        AlertDialog.Builder(this)
+            .setTitle("آخر عطل في التطبيق")
+            .setMessage(text.take(4000))
+            .setPositiveButton("امسح") { _, _ -> CrashLog.clear(this) }
+            .setNegativeButton("سيبها", null)
+            .show()
+    }
+
+    private fun fetchTvCrashLog() {
+        val host = prefs.host.ifBlank { hostField.text.toString().trim() }
+        if (host.isEmpty()) {
+            setStatus("اكتب IP التلفزيون")
+            return
+        }
+        Thread {
+            val text = try {
+                java.net.Socket().use { socket ->
+                    socket.connect(java.net.InetSocketAddress(host, Wire.CONTROL_PORT), 5000)
+                    socket.soTimeout = 5000
+                    val out = socket.getOutputStream()
+                    out.write(Wire.C_CRASH_LOG)
+                    out.write(byteArrayOf(0, 0, 0, 0))
+                    out.flush()
+                    val input = socket.getInputStream()
+                    val type = input.read()
+                    val header = ByteArray(4)
+                    var read = 0
+                    while (read < 4) {
+                        val n = input.read(header, read, 4 - read)
+                        if (n < 0) break
+                        read += n
+                    }
+                    if (type < 0) "none" else {
+                        val length = ((header[0].toInt() and 0xFF) shl 24) or ((header[1].toInt() and 0xFF) shl 16) or
+                            ((header[2].toInt() and 0xFF) shl 8) or (header[3].toInt() and 0xFF)
+                        val body = ByteArray(length.coerceAtLeast(0))
+                        var got = 0
+                        while (got < body.size) {
+                            val n = input.read(body, got, body.size - got)
+                            if (n < 0) break
+                            got += n
+                        }
+                        String(body, Charsets.UTF_8)
+                    }
+                }
+            } catch (t: Throwable) {
+                "مش قادر أجيب السجل: ${t.message}"
+            }
+            main.post {
+                AlertDialog.Builder(this)
+                    .setTitle("سجل أعطال التلفزيون")
+                    .setMessage(text.take(4000))
+                    .setPositiveButton("تمام", null)
+                    .show()
+            }
+        }.start()
     }
 
     // endregion
@@ -515,7 +590,11 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
     override fun onResume() {
         super.onResume()
-        if (prefs.paired && remote?.isReady != true) connectRemote()
+        try {
+            if (prefs.paired && remote?.isReady != true) connectRemote()
+        } catch (t: Throwable) {
+            setStatus("تعذر الاتصال: ${t.message}")
+        }
     }
 
     override fun onDestroy() {

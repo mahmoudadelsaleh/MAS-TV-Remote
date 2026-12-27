@@ -23,6 +23,7 @@ object Wire {
     const val C_STATE_QUERY = 24
     const val C_OPEN_OVERLAY_SETTINGS = 25
     const val C_OPEN_APP_INFO = 26
+    const val C_CRASH_LOG = 27
 
     const val INSTALL_OK = 0
     const val INSTALL_CONFIRM_ON_TV = 1

@@ -29,7 +29,14 @@ class TvActivity : Activity() {
         if (intent != null) handle(intent)
     }
 
-    private fun handle(intent: Intent?) {
+    private fun handle(intent: Intent?) = try {
+        dispatch(intent)
+    } catch (t: Throwable) {
+        android.util.Log.e(TAG, "launch failed", t)
+        finish()
+    }
+
+    private fun dispatch(intent: Intent?) {
         val data: Uri? = intent?.data
         val host = data?.host
         Log.i(TAG, "launched host=$host")

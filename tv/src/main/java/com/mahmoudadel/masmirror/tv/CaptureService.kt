@@ -75,8 +75,14 @@ class CaptureService : Service(), VideoServer.Listener, VideoEncoder.Sink, Audio
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundCompat()
-                startSession(code, data)
+                try {
+                    startForegroundCompat()
+                    startSession(code, data)
+                } catch (t: Throwable) {
+                    android.util.Log.e("MasMirrorTv/Service", "capture start failed", t)
+                    publish(note = "تعذر بدء التصوير: ${t.javaClass.simpleName}")
+                    stopSelf()
+                }
             }
         }
         return START_NOT_STICKY

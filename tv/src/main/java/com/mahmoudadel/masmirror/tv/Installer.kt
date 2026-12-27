@@ -115,6 +115,7 @@ class ControlServer(private val context: Context, private val port: Int) {
                     Wire.C_STATE_QUERY -> peer.sendText(Wire.C_INSTALL_STATUS, stateJson())
                     Wire.C_OPEN_OVERLAY_SETTINGS -> openSettings(context, "overlay")
                     Wire.C_OPEN_APP_INFO -> openSettings(context, "appinfo")
+                    Wire.C_CRASH_LOG -> peer.sendText(Wire.C_CRASH_LOG, CrashLog.read(context) ?: "none")
                     Wire.C_OPEN_INSTALL_SETTINGS -> {
                         openSettings(context, "install")
                         peer.sendText(Wire.C_INSTALL_STATUS, InstallState.toJson().toString())
