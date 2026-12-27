@@ -153,7 +153,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
 
         val hostRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         hostField = EditText(this).apply {
-            hint = "IP التلفزيون"
+            hint = "IP التلفزيون (192.168.1.23)"
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#607080"))
@@ -161,7 +161,7 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
         }
         hostRow.addView(hostField)
         hostRow.addView(button("ربط") { startPairing() })
-        hostRow.addView(button("بحث") { discover() })
+        hostRow.addView(button("بحث في الشبكة") { showFinder() })
         root.addView(hostRow)
 
         val box = AspectBox(this).apply {
@@ -387,8 +387,11 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
                     prefs.paired = true
                     setStatus("تم الربط مع $host")
                     connectRemote()
+                } catch (t: PairingException) {
+                    setStatus(t.message)
+                    main.post { Toast.makeText(this, t.message, Toast.LENGTH_LONG).show() }
                 } catch (t: Throwable) {
-                    setStatus("فشل الربط: ${t.message}")
+                    setStatus("فشل الربط: ${t.javaClass.simpleName} ${t.message}")
                 }
             }.start()
         }
@@ -420,16 +423,64 @@ class MainActivity : Activity(), RemoteClient.Listener, StreamClient.Listener {
         }
     }
 
-    private fun discover() {
-        setStatus("ببحث على التلفزيون في الشبكة ...")
-        NsdFinder.findFirst(this, 4000) { host ->
-            if (host != null) {
-                hostField.setText(host)
-                setStatus("لقيت التلفزيون على $host")
-            } else {
-                setStatus("مالقيتش تلفزيون، اكتب الـ IP بنفسك")
-            }
+    /**
+     * Three ways to find the TV, because a router that blocks multicast is normal:
+     * mDNS, a /24 sweep of the pairing and remote ports, and typing the IP by hand.
+     * Results appear as they are found and the sweep can be stopped.
+     */
+    private fun showFinder() {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val status = TextView(this).apply {
+            text = "بندور على التلفزيون في الشبكة ..."
+            textSize = 12f
+            setTextColor(Color.parseColor("#9FB3C8"))
+            setPadding(0, dp(8), 0, dp(8))
         }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(status)
+            addView(ScrollView(this@MainActivity).apply { addView(list) })
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("اختار التلفزيون")
+            .setView(container)
+            .setNegativeButton("إيقاف", null)
+            .create()
+        val finder = TvFinder(this)
+        val seen = HashSet<String>()
+        finder.start(object : TvFinder.Listener {
+            override fun onFound(device: TvFinder.Found) {
+                if (!seen.add(device.host)) return
+                val row = TextView(this@MainActivity).apply {
+                    text = "${device.host}   ·   ${device.method}"
+                    textSize = 16f
+                    setTextColor(Color.parseColor("#8AB4F8"))
+                    setPadding(0, dp(12), 0, dp(12))
+                    setOnClickListener {
+                        hostField.setText(device.host)
+                        setStatus("اخترنا ${device.host}")
+                        finder.stop()
+                        dialog.dismiss()
+                    }
+                }
+                list.addView(row)
+            }
+
+            override fun onProgress(done: Int, total: Int) {
+                status.text = "بندور ... $done من $total"
+            }
+
+            override fun onFinished() {
+                status.text = if (seen.isEmpty()) {
+                    "مالقينا حاجة. اكتب IP التلفزيون بنفسك من إعداداته."
+                } else {
+                    "خلصنا البحث. دوس على التلفزيون اللي عايزه."
+                }
+            }
+        })
+        dialog.setOnDismissListener { finder.stop() }
+        dialog.show()
     }
 
     // endregion
