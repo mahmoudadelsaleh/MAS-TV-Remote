@@ -28,7 +28,6 @@ class TvFinder(private val context: Context) {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val pool = Executors.newFixedThreadPool(48)
     private val ownAddresses = HashSet<String>()
     private var nsd: NsdManager? = null
     private var discovery: NsdManager.DiscoveryListener? = null
@@ -38,6 +37,7 @@ class TvFinder(private val context: Context) {
 
     fun start(listener: Listener) {
         stopped = false
+        collectOwnAddresses()
         browseMdns(listener)
         sweep(listener)
     }
@@ -47,7 +47,7 @@ class TvFinder(private val context: Context) {
         discovery?.let { d -> try { nsd?.stopServiceDiscovery(d) } catch (_: Throwable) {} }
         discovery = null
         nsd = null
-        try { pool.shutdownNow() } catch (_: Throwable) {}
+        // per-pass pools are shut down inside sweepPass
     }
 
     // region mDNS
@@ -90,52 +90,79 @@ class TvFinder(private val context: Context) {
 
     // region LAN sweep
 
+    /**
+     * Pass 1 is exactly the sweep that found his TV in 0.1.4: the first site-local IPv4
+     * interface, that /24, 24 threads, 300 ms. Only if it finds nothing does pass 2 try the
+     * other interfaces, so the extra interfaces can never hide a TV that pass 1 would find.
+     */
     private fun sweep(listener: Listener) {
-        val bases = localSubnets()
-        if (bases.isEmpty()) {
+        val primary = localPrefix()
+        if (primary == null) {
             main.post { listener.onFinished() }
             return
         }
-        val hosts = ArrayList<String>()
-        for (base in bases) {
-            for (i in 1..254) {
-                val ip = "$base.$i"
-                if (ip !in ownAddresses) hosts.add(ip)
+        Thread {
+            val hits = sweepPass(primary, 24, 300, "LAN scan", listener)
+            if (hits > 0 || stopped) return@Thread
+            val others = localSubnets().filter { it != primary }
+            for (base in others) {
+                if (stopped) return@Thread
+                sweepPass(base, 48, 400, "LAN scan 2", listener)
             }
-        }
+        }.start()
+    }
+
+    private fun sweepPass(
+        base: String,
+        threads: Int,
+        timeoutMs: Int,
+        label: String,
+        listener: Listener
+    ): Int {
+        val hosts = (1..254).map { "$base.$it" }.filter { it !in ownAddresses }
         val total = hosts.size
-        if (total == 0) {
-            main.post { listener.onFinished() }
-            return
-        }
+        if (total == 0) return 0
+        val pool = Executors.newFixedThreadPool(threads)
         val done = AtomicInteger(0)
+        val hits = AtomicInteger(0)
+        val latch = java.util.concurrent.CountDownLatch(total)
         for (host in hosts) {
             try {
                 pool.execute {
-                    if (stopped) return@execute
-                    val port = probe(host)
-                    if (port > 0 && !stopped) {
-                        main.post {
-                            listener.onFound(
-                                Found(host, port, if (port == PAIR_PORT) "LAN scan (6467)" else "LAN scan (6466)")
-                            )
+                    try {
+                        if (stopped) return@execute
+                        val port = probe(host, timeoutMs)
+                        if (port > 0 && !stopped) {
+                            hits.incrementAndGet()
+                            main.post {
+                                listener.onFound(
+                                    Found(host, port, if (port == PAIR_PORT) "$label (6467)" else "$label (6466)")
+                                )
+                            }
                         }
+                        val progress = done.incrementAndGet()
+                        if (progress % 16 == 0) main.post { listener.onProgress(progress, total) }
+                    } finally {
+                        latch.countDown()
                     }
-                    val progress = done.incrementAndGet()
-                    if (progress % 16 == 0) main.post { listener.onProgress(progress, total) }
-                    if (progress == total) main.post { listener.onFinished() }
                 }
             } catch (_: Throwable) {
-                return
+                latch.countDown()
             }
         }
+        try {
+            latch.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: Throwable) {
+        }
+        try { pool.shutdownNow() } catch (_: Throwable) {}
+        return hits.get()
     }
 
-    private fun probe(host: String): Int {
+    private fun probe(host: String, timeoutMs: Int = 300): Int {
         for (port in intArrayOf(PAIR_PORT, REMOTE_PORT)) {
             try {
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress(host, port), TIMEOUT_MS)
+                    socket.connect(InetSocketAddress(host, port), timeoutMs)
                     return port
                 }
             } catch (_: Throwable) {
@@ -145,13 +172,41 @@ class TvFinder(private val context: Context) {
         return 0
     }
 
+    /** 0.1.4 behaviour: the first site-local IPv4 address the phone has. */
+    private fun localPrefix(): String? {
+        try {
+            for (nif in NetworkInterface.getNetworkInterfaces()) {
+                if (!nif.isUp || nif.isLoopback) continue
+                for (address in nif.inetAddresses) {
+                    val v4 = address as? Inet4Address ?: continue
+                    if (!v4.isSiteLocalAddress) continue
+                    val bytes = v4.address
+                    return "${bytes[0].toInt() and 0xFF}.${bytes[1].toInt() and 0xFF}.${bytes[2].toInt() and 0xFF}"
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        return null
+    }
+
     /**
      * Every /24 the phone can actually reach. Virtual interfaces (mobile data, VPN, Wi-Fi
      * Direct, p2p) are skipped: sweeping them wastes the whole budget and finds nothing.
      */
+    private fun collectOwnAddresses() {
+        ownAddresses.clear()
+        try {
+            for (nif in NetworkInterface.getNetworkInterfaces()) {
+                for (address in nif.inetAddresses) {
+                    if (address is Inet4Address) address.hostAddress?.let { ownAddresses.add(it) }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun localSubnets(): List<String> {
         val bases = LinkedHashSet<String>()
-        ownAddresses.clear()
         try {
             for (nif in NetworkInterface.getNetworkInterfaces()) {
                 val name = nif.name.lowercase()

@@ -433,6 +433,7 @@ class MainActivity : Activity(), StreamClient.Listener {
                     setPadding(0, dp(12), 0, dp(12))
                     setOnClickListener {
                         hostField.setText(device.host)
+                        prefs.host = device.host
                         setStatus("اخترنا ${device.host}")
                         finder.stop()
                         dialog.dismiss()
