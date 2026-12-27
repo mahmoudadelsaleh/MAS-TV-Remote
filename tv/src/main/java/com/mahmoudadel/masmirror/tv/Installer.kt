@@ -116,6 +116,26 @@ class ControlServer(private val context: Context, private val port: Int) {
                     Wire.C_OPEN_OVERLAY_SETTINGS -> openSettings(context, "overlay")
                     Wire.C_OPEN_APP_INFO -> openSettings(context, "appinfo")
                     Wire.C_CRASH_LOG -> peer.sendText(Wire.C_CRASH_LOG, CrashLog.read(context) ?: "none")
+                    Wire.C_MJPEG_START -> {
+                        // Without pairing this is the only way in: ask the TV to raise the
+                        // system capture dialog, then tell the phone where the stream is.
+                        val alreadyRunning = MjpegHub.running
+                        if (!alreadyRunning) raiseCaptureDialog()
+                        peer.sendText(
+                            Wire.C_MJPEG_STATUS,
+                            MjpegHub.status(context, consent = !alreadyRunning).toString()
+                        )
+                    }
+                    Wire.C_MJPEG_STATUS ->
+                        peer.sendText(Wire.C_MJPEG_STATUS, MjpegHub.status(context).toString())
+                    Wire.C_MJPEG_STOP -> {
+                        MjpegService.stop(context)
+                        peer.sendText(Wire.C_MJPEG_STATUS, MjpegHub.status(context).toString())
+                    }
+                    Wire.C_MJPEG_ROTATE -> {
+                        MjpegPin.rotate(context)
+                        peer.sendText(Wire.C_MJPEG_STATUS, MjpegHub.status(context).toString())
+                    }
                     Wire.C_OPEN_INSTALL_SETTINGS -> {
                         openSettings(context, "install")
                         peer.sendText(Wire.C_INSTALL_STATUS, InstallState.toJson().toString())
@@ -130,6 +150,19 @@ class ControlServer(private val context: Context, private val port: Int) {
         }
     }
 
+    private fun raiseCaptureDialog() {
+        try {
+            val intent = Intent(context, TvActivity::class.java)
+                .setData(Uri.parse("masmirror://mjpeg"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            context.startActivity(intent)
+        } catch (t: Throwable) {
+            // Android blocks background activity starts unless the app may draw over others.
+            Log.w(TAG, "cannot raise the capture dialog from the background", t)
+            MjpegHub.lastError = "التلفزيون مش قادر يعرض نافذة التصوير من غير إذن الرسم فوق التطبيقات"
+        }
+    }
+
     private fun stateJson(): String {
         val s = CaptureService.state
         return JSONObject().apply {
@@ -139,6 +172,7 @@ class ControlServer(private val context: Context, private val port: Int) {
             put("audio", s.audio)
             put("note", s.note)
             put("install", InstallState.toJson())
+            put("mjpeg", MjpegHub.running)
         }.toString()
     }
 

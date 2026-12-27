@@ -11,6 +11,8 @@ import java.nio.ByteBuffer
 object Wire {
     const val VIDEO_PORT = 47810
     const val CONTROL_PORT = 47811
+    /** Fast mode: MJPEG over plain HTTP, no pairing. Own port so nothing else collides. */
+    const val MJPEG_PORT = 47812
     const val SERVICE_TYPE = "_masmirror._tcp."
 
     // video/audio session (phone -> TV on the same socket: T_PING, T_CMD)
@@ -33,6 +35,10 @@ object Wire {
     const val C_OPEN_OVERLAY_SETTINGS = 25
     const val C_OPEN_APP_INFO = 26
     const val C_CRASH_LOG = 27
+    const val C_MJPEG_START = 28
+    const val C_MJPEG_STATUS = 29
+    const val C_MJPEG_STOP = 30
+    const val C_MJPEG_ROTATE = 31
 
     const val INSTALL_OK = 0
     const val INSTALL_CONFIRM_ON_TV = 1

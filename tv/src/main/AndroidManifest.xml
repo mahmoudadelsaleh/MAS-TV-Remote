@@ -50,6 +50,11 @@
             android:foregroundServiceType="mediaProjection" />
 
         <service
+            android:name=".MjpegService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <service
             android:name=".UpdateService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
