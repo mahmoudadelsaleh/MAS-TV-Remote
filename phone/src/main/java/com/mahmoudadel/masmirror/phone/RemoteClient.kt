@@ -86,8 +86,7 @@ class RemoteClient(
                     listOf(device.string(2) ?: "", device.string(1) ?: "").filter { it.isNotBlank() }
                         .joinToString(" ").ifBlank { "Android TV" }
                 } ?: "Android TV"
-                val wanted = Features.PING or Features.KEY or Features.POWER or Features.VOLUME or
-                    Features.APP_LINK or Features.IME or Features.VOICE
+                val wanted = WANTED_FEATURES
                 activeFeatures = if (supported == 0) wanted else wanted and supported
                 val writer = ProtoWriter()
                 writer.message(1) {
@@ -247,6 +246,13 @@ class RemoteClient(
 
     companion object {
         const val PORT = 6466
+
+        /**
+         * KEY | IME | VOICE | POWER | VOLUME | APP_LINK = 622, the same mask the SatLive ATV
+         * client sends. Ping requests are still answered whether or not the bit is advertised.
+         */
+        const val WANTED_FEATURES = Features.KEY or Features.IME or Features.VOICE or
+            Features.POWER or Features.VOLUME or Features.APP_LINK
         private const val VOICE_CHUNK = 20 * 1024
         private const val VOICE_MIN_CHUNK = 8 * 1024
     }
