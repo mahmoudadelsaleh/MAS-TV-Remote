@@ -208,13 +208,6 @@ class MainActivity : Activity(), StreamClient.Listener {
         root.addView(buttonRow("شغّل الوضع السريع" to { startFast() }, "إيقاف" to { stopFast() }, "PIN جديد" to { rotateFastPin() }))
         root.addView(buttonRow("صوت من ميكروفون الموبايل" to { toggleMic() }))
         root.addView(buttonRow("حول التطبيق" to { showAbout() }))
-        root.addView(label(
-            "الوضع السريع مش محتاج ربط: بيقرا صورة الشاشة من تطبيق التلفزيون على المنفذ 47812. " +
-                "الـ PIN مجرد رمز للجلسة مش حماية حقيقية، وأي حد على نفس الشبكة يقدر يقراه. " +
-                "محتاج تطبيق التلفزيون يكون مفتوح، ومحتاج توافق على نافذة التصوير على التلفزيون مرة كل جلسة.",
-            11f,
-            Color.parseColor("#6E7C90")
-        ))
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         grid.addView(row(listOf("" to {}, "▲" to { key(Keys.DPAD_UP) }, "" to {})))
@@ -234,11 +227,6 @@ class MainActivity : Activity(), StreamClient.Listener {
         }))
         root.addView(buttonRow("إعدادات التلفزيون" to { tvSettings() }, "تفاصيل الربط" to { showPairingTrace() }, "سجل الأعطال" to { fetchTvCrashLog() }))
 
-        root.addView(label(
-            "ملاحظات: الشاشات المحمية بـ DRM تطلع سوداء، ولازم تقبل نافذة التصوير على التلفزيون مرة كل جلسة.",
-            11f,
-            Color.parseColor("#6E7C90")
-        ))
 
         return ScrollView(this).apply { addView(root) }
     }
@@ -278,6 +266,7 @@ class MainActivity : Activity(), StreamClient.Listener {
         box.addView(label("Mas Mirror — الإصدار " + versionName(), 13f, Color.parseColor("#4DA3FF")))
         box.addView(label("بث شاشة التلفزيون على الموبايل مع تحكم كامل من الموبايل.", 12f, Color.parseColor("#93A1B5")))
         box.addView(label("كود الجهاز: " + DeviceCode.of(this), 12f, Color.parseColor("#6E7C90")))
+        box.addView(label("الشاشات المحمية بـ DRM (نتفليكس وشبهها) بتطلع سوداء في البث، ومحتاج توافق على نافذة التصوير على التلفزيون مرة كل جلسة.", 11f, Color.parseColor("#6E7C90")))
         AlertDialog.Builder(this)
             .setTitle("حول التطبيق")
             .setView(box)
