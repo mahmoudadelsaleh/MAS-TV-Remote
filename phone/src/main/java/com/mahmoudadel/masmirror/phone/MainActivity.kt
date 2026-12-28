@@ -186,6 +186,7 @@ class MainActivity : Activity(), StreamClient.Listener {
         root.addView(audioLine)
         root.addView(buttonRow("شغّل الوضع السريع" to { startFast() }, "إيقاف" to { stopFast() }, "PIN جديد" to { rotateFastPin() }))
         root.addView(buttonRow("صوت من ميكروفون الموبايل" to { toggleMic() }))
+        root.addView(buttonRow("حول التطبيق" to { showAbout() }))
         root.addView(label(
             "الوضع السريع مش محتاج ربط: بيقرا صورة الشاشة من تطبيق التلفزيون على المنفذ 47812. " +
                 "الـ PIN مجرد رمز للجلسة مش حماية حقيقية، وأي حد على نفس الشبكة يقدر يقراه. " +
@@ -241,6 +242,33 @@ class MainActivity : Activity(), StreamClient.Listener {
 
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    private fun showAbout() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        val avatar = ImageView(this)
+        Avatar.circular(this, R.drawable.mas_about, dp(92))?.let { avatar.setImageBitmap(it) }
+        box.addView(avatar, LinearLayout.LayoutParams(dp(92), dp(92)))
+        box.addView(label("محمود عادل", 18f, Color.WHITE))
+        box.addView(label("Mahmoud Adel", 12f, Color.parseColor("#9FB3C8")))
+        box.addView(label("Mas Mirror — الإصدار " + versionName(), 13f, Color.parseColor("#8AB4F8")))
+        box.addView(label("بث شاشة التلفزيون على الموبايل مع تحكم كامل من الموبايل.", 12f, Color.parseColor("#9FB3C8")))
+        box.addView(label("كود الجهاز: " + DeviceCode.of(this), 12f, Color.parseColor("#607080")))
+        AlertDialog.Builder(this)
+            .setTitle("حول التطبيق")
+            .setView(box)
+            .setPositiveButton("قفل", null)
+            .show()
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (t: Throwable) {
+        "?"
+    }
 
     private fun label(text: String, size: Float, color: Int): TextView = TextView(this).apply {
         this.text = text

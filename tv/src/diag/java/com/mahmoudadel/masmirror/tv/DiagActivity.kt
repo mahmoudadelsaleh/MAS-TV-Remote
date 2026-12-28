@@ -70,6 +70,7 @@ class DiagActivity : Activity() {
         })
         row.addView(button("PIN جديد") { MjpegPin.rotate(this) })
         root.addView(row)
+        root.addView(button("حول التطبيق") { showAbout() })
 
         status = text("", 14f, Color.WHITE)
         root.addView(status)
@@ -88,6 +89,33 @@ class DiagActivity : Activity() {
         setTextColor(color)
         gravity = Gravity.CENTER
         setPadding(0, dp(6), 0, dp(6))
+    }
+
+    private fun showAbout() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+        }
+        val avatar = android.widget.ImageView(this)
+        Avatar.circular(this, R.drawable.mas_about, dp(92))?.let { avatar.setImageBitmap(it) }
+        box.addView(avatar, LinearLayout.LayoutParams(dp(92), dp(92)))
+        box.addView(text("محمود عادل", 20f, Color.WHITE))
+        box.addView(text("Mahmoud Adel", 12f, Color.parseColor("#9FB3C8")))
+        box.addView(text("Mas Mirror TV — الإصدار " + versionName(), 14f, Color.parseColor("#8AB4F8")))
+        box.addView(text("تطبيق التلفزيون: بيبث الشاشة والصوت للموبايل ويتحكم فيه من الموبايل.", 12f, Color.parseColor("#9FB3C8")))
+        box.addView(text("كود الجهاز: " + DeviceCode.of(this), 12f, Color.parseColor("#607080")))
+        android.app.AlertDialog.Builder(this)
+            .setTitle("حول التطبيق")
+            .setView(box)
+            .setPositiveButton("قفل", null)
+            .show()
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (t: Throwable) {
+        "?"
     }
 
     private fun button(label: String, action: () -> Unit): Button = Button(this).apply {
