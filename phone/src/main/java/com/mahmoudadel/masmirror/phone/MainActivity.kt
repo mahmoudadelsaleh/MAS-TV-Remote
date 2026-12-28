@@ -157,7 +157,6 @@ class MainActivity : Activity(), StreamClient.Listener {
         status = label("", 13f, 0xFF93A1B5.toInt())
         root.addView(status)
         netLine = label("", 11f, 0xFF6E7C90.toInt())
-        root.addView(netLine)
 
         // بحث / إقران / اتصال, the same three actions as his SatLive remote screen
         val hostRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }

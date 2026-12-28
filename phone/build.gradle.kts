@@ -11,8 +11,8 @@ android {
         applicationId = "com.mahmoudadel.masmirror"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "0.1.14"
+        versionCode = 15
+        versionName = "0.1.15"
     }
 
     val keystoreFile = rootProject.file(providers.gradleProperty("MAS_KEYSTORE_FILE").get())
