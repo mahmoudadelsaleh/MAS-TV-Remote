@@ -1,5 +1,6 @@
 package com.mahmoudadel.masmirror.phone
 
+import com.mahmoudadel.masmirror.R
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
