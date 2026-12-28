@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 13
-        versionName = "0.1.12"
+        versionName = "0.1.13"
     }
 
     // hidden = the shipping app, no launcher entry, opened only by the phone.

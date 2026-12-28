@@ -73,19 +73,19 @@ class MainActivity : Activity(), StreamClient.Listener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0E1216"))
+            setBackgroundColor(Color.parseColor("#0A0E14"))
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
         root.addView(TextView(this).apply {
             text = "Mas Mirror"
             textSize = 26f
-            setTextColor(Color.WHITE)
+            setTextColor(0xFFEEF3F9.toInt())
             gravity = Gravity.CENTER
         })
         root.addView(TextView(this).apply {
             text = "جاري التحضير ..."
             textSize = 13f
-            setTextColor(Color.parseColor("#9FB3C8"))
+            setTextColor(Color.parseColor("#93A1B5"))
             gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, 0)
         })
@@ -115,8 +115,8 @@ class MainActivity : Activity(), StreamClient.Listener {
             setContentView(TextView(this).apply {
                 text = "حصلت مشكلة والتطبيق مش قادر يكمل:\n\n$trace"
                 textSize = 11f
-                setTextColor(Color.WHITE)
-                setBackgroundColor(Color.parseColor("#0E1216"))
+                setTextColor(0xFFEEF3F9.toInt())
+                setBackgroundColor(Color.parseColor("#0A0E14"))
                 setPadding(dp(16), dp(16), dp(16), dp(16))
                 setTextIsSelectable(true)
             })
@@ -130,13 +130,33 @@ class MainActivity : Activity(), StreamClient.Listener {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(12), dp(12), dp(24))
-            setBackgroundColor(Color.parseColor("#0E1216"))
+            setBackgroundColor(Color.parseColor("#0A0E14"))
         }
 
-        root.addView(label("Mas Mirror", 24f, Color.WHITE))
-        status = label("", 13f, Color.parseColor("#9FB3C8"))
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        header.addView(TextView(this).apply {
+            text = "M"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(0xFF06111F.toInt())
+            background = surface(0xFF4DA3FF.toInt(), 12, 0xFF4DA3FF.toInt())
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+        })
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        titles.addView(label("Mas Mirror", 24f, 0xFFEEF3F9.toInt()))
+        titles.addView(label("بث شاشة التلفزيون وتحكم كامل · نفس الشبكة", 12f, 0xFF93A1B5.toInt()))
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+        status = label("", 13f, 0xFF93A1B5.toInt())
         root.addView(status)
-        netLine = label("", 11f, Color.parseColor("#607080"))
+        netLine = label("", 11f, 0xFF6E7C90.toInt())
         root.addView(netLine)
 
         // بحث / إقران / اتصال, the same three actions as his SatLive remote screen
@@ -144,8 +164,8 @@ class MainActivity : Activity(), StreamClient.Listener {
         hostField = EditText(this).apply {
             hint = "IP التلفزيون (192.168.1.222)"
             inputType = InputType.TYPE_CLASS_TEXT
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#607080"))
+            setTextColor(0xFFEEF3F9.toInt())
+            setHintTextColor(Color.parseColor("#6E7C90"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f)
         }
         hostRow.addView(hostField)
@@ -171,7 +191,7 @@ class MainActivity : Activity(), StreamClient.Listener {
         box.addView(imageView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         root.addView(box)
 
-        stats = label("مفيش بث", 12f, Color.parseColor("#8AB4F8"))
+        stats = label("مفيش بث", 12f, Color.parseColor("#4DA3FF"))
         root.addView(stats)
 
         root.addView(buttonRow("افتح تطبيق التلفزيون" to { launchTvApp() }, "ابدأ البث" to { startStream() }, "إيقاف" to { stopStream() }))
@@ -180,10 +200,10 @@ class MainActivity : Activity(), StreamClient.Listener {
         // The second path: a picture without pairing at all. Slower and heavier on the TV,
         // but it needs nothing from the remote protocol, so it also tells us where a
         // problem is: if this shows a picture, the network and the TV app are fine.
-        root.addView(label("وضع سريع (MJPEG)", 16f, Color.WHITE))
-        fastLine = label("مش شغال", 11f, Color.parseColor("#9FB3C8"))
+        root.addView(label("وضع سريع (MJPEG)", 16f, 0xFFEEF3F9.toInt()))
+        fastLine = label("مش شغال", 11f, Color.parseColor("#93A1B5"))
         root.addView(fastLine)
-        audioLine = label("الصوت: لسه", 11f, Color.parseColor("#9FB3C8"))
+        audioLine = label("الصوت: لسه", 11f, Color.parseColor("#93A1B5"))
         root.addView(audioLine)
         root.addView(buttonRow("شغّل الوضع السريع" to { startFast() }, "إيقاف" to { stopFast() }, "PIN جديد" to { rotateFastPin() }))
         root.addView(buttonRow("صوت من ميكروفون الموبايل" to { toggleMic() }))
@@ -193,7 +213,7 @@ class MainActivity : Activity(), StreamClient.Listener {
                 "الـ PIN مجرد رمز للجلسة مش حماية حقيقية، وأي حد على نفس الشبكة يقدر يقراه. " +
                 "محتاج تطبيق التلفزيون يكون مفتوح، ومحتاج توافق على نافذة التصوير على التلفزيون مرة كل جلسة.",
             11f,
-            Color.parseColor("#607080")
+            Color.parseColor("#6E7C90")
         ))
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -217,7 +237,7 @@ class MainActivity : Activity(), StreamClient.Listener {
         root.addView(label(
             "ملاحظات: الشاشات المحمية بـ DRM تطلع سوداء، ولازم تقبل نافذة التصوير على التلفزيون مرة كل جلسة.",
             11f,
-            Color.parseColor("#607080")
+            Color.parseColor("#6E7C90")
         ))
 
         return ScrollView(this).apply { addView(root) }
@@ -253,11 +273,11 @@ class MainActivity : Activity(), StreamClient.Listener {
         val avatar = ImageView(this)
         Avatar.circular(this, R.drawable.mas_about, dp(92))?.let { avatar.setImageBitmap(it) }
         box.addView(avatar, LinearLayout.LayoutParams(dp(92), dp(92)))
-        box.addView(label("محمود عادل", 18f, Color.WHITE))
-        box.addView(label("Mahmoud Adel", 12f, Color.parseColor("#9FB3C8")))
-        box.addView(label("Mas Mirror — الإصدار " + versionName(), 13f, Color.parseColor("#8AB4F8")))
-        box.addView(label("بث شاشة التلفزيون على الموبايل مع تحكم كامل من الموبايل.", 12f, Color.parseColor("#9FB3C8")))
-        box.addView(label("كود الجهاز: " + DeviceCode.of(this), 12f, Color.parseColor("#607080")))
+        box.addView(label("محمود عادل", 18f, 0xFFEEF3F9.toInt()))
+        box.addView(label("Mahmoud Adel", 12f, Color.parseColor("#93A1B5")))
+        box.addView(label("Mas Mirror — الإصدار " + versionName(), 13f, Color.parseColor("#4DA3FF")))
+        box.addView(label("بث شاشة التلفزيون على الموبايل مع تحكم كامل من الموبايل.", 12f, Color.parseColor("#93A1B5")))
+        box.addView(label("كود الجهاز: " + DeviceCode.of(this), 12f, Color.parseColor("#6E7C90")))
         AlertDialog.Builder(this)
             .setTitle("حول التطبيق")
             .setView(box)
@@ -281,12 +301,24 @@ class MainActivity : Activity(), StreamClient.Listener {
     private fun button(text: String, action: () -> Unit): Button = Button(this).apply {
         this.text = text
         textSize = 12f
+        setTextColor(0xFFEEF3F9.toInt())
+        isAllCaps = false
+        stateListAnimator = null
+        background = surface(0xFF131A24.toInt(), 14, 0xFF24303F.toInt())
         setOnClickListener { action() }
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         minWidth = 0
         minimumWidth = 0
-        setPadding(dp(4), dp(8), dp(4), dp(8))
+        setPadding(dp(4), dp(11), dp(4), dp(11))
     }
+
+    private fun surface(fill: Int, radiusDp: Int, stroke: Int): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fill)
+            setStroke(dp(1).coerceAtLeast(1), stroke)
+        }
 
     private fun setStatus(text: String) {
         main.post { status.text = text }
@@ -496,7 +528,7 @@ class MainActivity : Activity(), StreamClient.Listener {
         val status = TextView(this).apply {
             text = "بندور على التلفزيون في الشبكة ..."
             textSize = 12f
-            setTextColor(Color.parseColor("#9FB3C8"))
+            setTextColor(Color.parseColor("#93A1B5"))
             setPadding(0, dp(8), 0, dp(8))
         }
         val container = LinearLayout(this).apply {
@@ -518,7 +550,7 @@ class MainActivity : Activity(), StreamClient.Listener {
                 val row = TextView(this@MainActivity).apply {
                     text = "${device.host}   ·   ${device.method}"
                     textSize = 16f
-                    setTextColor(Color.parseColor("#8AB4F8"))
+                    setTextColor(Color.parseColor("#4DA3FF"))
                     setPadding(0, dp(12), 0, dp(12))
                     setOnClickListener {
                         hostField.setText(device.host)
